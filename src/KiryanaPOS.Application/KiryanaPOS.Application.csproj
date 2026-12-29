@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>KiryanaPOS.Application</RootNamespace>
+    <AssemblyName>KiryanaPOS.Application</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\KiryanaPOS.Domain\KiryanaPOS.Domain.csproj" />
+  </ItemGroup>
+</Project>

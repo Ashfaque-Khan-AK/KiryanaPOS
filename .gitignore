@@ -1,0 +1,48 @@
+# Build output
+bin/
+obj/
+artifacts/
+TestResults/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# IDE
+.vs/
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+
+# Runtime data (never commit a store's database, backups, logs or keys)
+App_Data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+logs/
+backups/
+*.log
+
+# Local configuration and secrets
+appsettings.Development.local.json
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.snk
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Test output
+coverage/
+*.trx
+*.coverage
+*.coveragexml

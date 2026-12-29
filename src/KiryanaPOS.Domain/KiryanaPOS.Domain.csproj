@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>KiryanaPOS.Domain</RootNamespace>
+    <AssemblyName>KiryanaPOS.Domain</AssemblyName>
+  </PropertyGroup>
+</Project>

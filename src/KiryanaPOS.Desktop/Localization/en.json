@@ -1,0 +1,8 @@
+{
+  "AppTitle": "KiryanaPOS",
+  "WelcomeTitle": "Offline-first Kiryana Point of Sale",
+  "WelcomeBody": "The database schema and local API are ready. Sales screens and business workflows arrive in the next milestone.",
+  "LanguageLabel": "Language",
+  "MilestoneBadge": "Foundation build",
+  "LocalOnlyNote": "Runs on this computer. No internet connection is required."
+}

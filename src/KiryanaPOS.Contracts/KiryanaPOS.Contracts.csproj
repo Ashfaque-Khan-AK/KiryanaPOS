@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>KiryanaPOS.Contracts</RootNamespace>
+    <AssemblyName>KiryanaPOS.Contracts</AssemblyName>
+  </PropertyGroup>
+</Project>
