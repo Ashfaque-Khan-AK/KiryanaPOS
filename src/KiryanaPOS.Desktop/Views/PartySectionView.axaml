@@ -1,0 +1,143 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:KiryanaPOS.Desktop.ViewModels"
+             xmlns:loc="using:KiryanaPOS.Desktop.Localization"
+             xmlns:views="using:KiryanaPOS.Desktop.Views"
+             xmlns:common="using:KiryanaPOS.Contracts.Common"
+             x:Class="KiryanaPOS.Desktop.Views.PartySectionView"
+             x:DataType="vm:PartySectionViewModel">
+  <Grid RowDefinitions="Auto,*" RowSpacing="10">
+    <views:AlertBanner Grid.Row="0" />
+    <Grid Grid.Row="1" ColumnDefinitions="1.1*,0.9*" ColumnSpacing="14">
+      <Border Grid.Column="0" Classes="card">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="10">
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <TextBlock Text="{Binding SectionTitle}" Classes="sectionTitle" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Classes="secondary" Command="{Binding RefreshCommand}" IsEnabled="{Binding IsNotBusy}">
+              <loc:LocalizedText Key="Common.Refresh" />
+            </Button>
+            <Button Grid.Column="2" Classes="primary" Command="{Binding NewPartyCommand}" IsEnabled="{Binding IsNotBusy}">
+              <TextBlock Text="{Binding NewButtonText}" />
+            </Button>
+          </Grid>
+          <StackPanel Grid.Row="1" Spacing="4">
+            <loc:LocalizedText Key="Parties.SearchPlaceholder" Classes="muted" />
+            <TextBox Text="{Binding SearchText, Mode=TwoWay}" />
+          </StackPanel>
+          <Grid Grid.Row="2" RowDefinitions="Auto,*" RowSpacing="6">
+            <Grid Grid.Row="0" ColumnDefinitions="1.5*,1*,1*" ColumnSpacing="8" Margin="8,0">
+              <loc:LocalizedText Grid.Column="0" Key="Common.Name" Classes="colHeader" />
+              <loc:LocalizedText Grid.Column="1" Key="Parties.Phone" Classes="colHeader" />
+              <TextBlock Grid.Column="2" Text="{Binding BalanceHeader}" Classes="colHeader" />
+            </Grid>
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+              <StackPanel>
+                <loc:LocalizedText Key="Parties.Empty" Classes="muted" Margin="8,12" IsVisible="{Binding HasNoParties}" />
+                <ListBox Classes="plain" ItemsSource="{Binding Parties}" SelectedItem="{Binding SelectedParty, Mode=TwoWay}">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:PartyRow">
+                      <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="8,7">
+                        <Grid ColumnDefinitions="1.5*,1*,1*" ColumnSpacing="8">
+                          <StackPanel Grid.Column="0" Spacing="1">
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Code}" Classes="muted" />
+                          </StackPanel>
+                          <TextBlock Grid.Column="1" Text="{Binding Phone}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Grid.Column="2" Text="{Binding BalanceText}" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </StackPanel>
+            </ScrollViewer>
+          </Grid>
+        </Grid>
+      </Border>
+
+      <ScrollViewer HorizontalScrollBarVisibility="Disabled" Grid.Column="1" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="12">
+          <Border Classes="card" IsVisible="{Binding IsEditorOpen}">
+            <StackPanel Spacing="10">
+              <TextBlock Text="{Binding EditorTitle}" Classes="sectionTitle" />
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="10" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
+                <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4">
+                  <loc:LocalizedText Key="Parties.Code" Classes="label" />
+                  <TextBox Text="{Binding EditorCode, Mode=TwoWay}" />
+                </StackPanel>
+                <StackPanel Grid.Row="0" Grid.Column="1" Spacing="4">
+                  <loc:LocalizedText Key="Parties.Name" Classes="label" />
+                  <TextBox Text="{Binding EditorName, Mode=TwoWay}" />
+                </StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="0" Spacing="4">
+                  <loc:LocalizedText Key="Parties.Phone" Classes="label" />
+                  <TextBox Text="{Binding EditorPhone, Mode=TwoWay}" />
+                </StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                  <loc:LocalizedText Key="Parties.CreditLimit" Classes="label" />
+                  <TextBox Text="{Binding EditorCreditLimit, Mode=TwoWay}" />
+                </StackPanel>
+                <StackPanel Grid.Row="2" Grid.Column="0" Spacing="4">
+                  <loc:LocalizedText Key="Parties.Address" Classes="label" />
+                  <TextBox Text="{Binding EditorAddress, Mode=TwoWay}" />
+                </StackPanel>
+                <StackPanel Grid.Row="2" Grid.Column="1" Spacing="4" VerticalAlignment="Bottom">
+                  <CheckBox IsChecked="{Binding EditorIsActive, Mode=TwoWay}">
+                    <loc:LocalizedText Key="Parties.Active" />
+                  </CheckBox>
+                </StackPanel>
+              </Grid>
+              <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                <Button Classes="primary" Command="{Binding SavePartyCommand}" IsEnabled="{Binding IsNotBusy}">
+                  <loc:LocalizedText Key="Common.Save" />
+                </Button>
+                <Button Classes="secondary" Command="{Binding CancelEditCommand}" IsEnabled="{Binding IsNotBusy}">
+                  <loc:LocalizedText Key="Common.Cancel" />
+                </Button>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <Border Classes="card">
+            <StackPanel Spacing="10">
+              <TextBlock Text="{Binding PaymentTitle}" Classes="sectionTitle" />
+              <Border Classes="soft">
+                <StackPanel Spacing="2">
+                  <loc:LocalizedText Key="Parties.PaymentTarget" Classes="label" />
+                  <TextBlock Text="{Binding PaymentTargetText}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                </StackPanel>
+              </Border>
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="10" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
+                <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4">
+                  <loc:LocalizedText Key="Parties.PaymentAmount" Classes="label" />
+                  <TextBox Text="{Binding PaymentAmount, Mode=TwoWay}" />
+                </StackPanel>
+                <StackPanel Grid.Row="0" Grid.Column="1" Spacing="4">
+                  <loc:LocalizedText Key="Parties.PaymentMethod" Classes="label" />
+                  <ComboBox ItemsSource="{Binding PaymentMethods}" SelectedItem="{Binding SelectedPaymentMethod, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="common:PaymentMethodDto">
+                        <TextBlock Text="{Binding Name}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                </StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="0" Spacing="4">
+                  <loc:LocalizedText Key="Parties.Reference" Classes="label" />
+                  <TextBox Text="{Binding PaymentReference, Mode=TwoWay}" />
+                </StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                  <loc:LocalizedText Key="Parties.Notes" Classes="label" />
+                  <TextBox Text="{Binding PaymentNotes, Mode=TwoWay}" />
+                </StackPanel>
+              </Grid>
+              <Button Classes="primary" Command="{Binding SubmitPaymentCommand}" IsEnabled="{Binding IsNotBusy}" HorizontalAlignment="Left">
+                <TextBlock Text="{Binding PaymentButtonText}" />
+              </Button>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+  </Grid>
+</UserControl>

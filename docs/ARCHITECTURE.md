@@ -4,11 +4,12 @@
 
 KiryanaPOS is an offline-first point-of-sale and retail accounting system for Pakistani kiryana (neighbourhood grocery) stores. It is designed for a single Windows PC first and a small LAN of terminals second, with a future path to PostgreSQL/cloud sync. It must run with zero recurring licence cost using only free, open-source, commercially usable components.
 
-**Current milestone status (foundation):**
+**Current milestone status (core business workflows + desktop POS):**
 
-- Implemented: solution/six source projects/two test projects, Domain entities and money/quantity/costing math, EF Core SQLite model with 65 tables, initial migration with 31 integrity triggers, transaction-bound document number allocator, UTC timestamp converter, unit tests (math/costing), integration tests (schema, constraints, immutability, numbering/concurrency).
-- Implemented as minimal shells: API host with Serilog, ProblemDetails, health endpoints and development Swagger UI; Avalonia desktop shell with a three-language embedded localization catalog and RTL flow direction. There are **no sale/purchase screens or business workflows yet**.
-- Documented for the next milestone: business rules, chart-of-accounts proposal, receipt template format, authentication hashing, backup automation and unresolved product decisions (see `DECISIONS.md`).
+- Implemented foundation: solution/six source projects/two test projects, Domain entities and money/quantity/costing math, EF Core SQLite model with 65 tables, initial migration with 31 integrity triggers, transaction-bound document number allocator, UTC timestamp converter, unit tests (math/costing/calculators), integration tests (schema, constraints, immutability, numbering/concurrency).
+- Implemented posting workflows and API: idempotent local store baseline seed, products (with optional opening stock), customers/suppliers, customer receipts, supplier payments, sales (multi-tender, customer credit/advance, payment-less customer sales), sale returns, purchases (discounts, tax, tenders, duplicate supplier invoice check), cash sessions (open/close with variance journal and cash-availability guard), expenses and reports; RFC 7807 errors with machine `code`; Serilog, health endpoints and development Swagger UI.
+- Implemented desktop application: Avalonia MVVM pages for Dashboard, POS, Sales, Products, Purchases, Parties, Cash & Expenses, and Reports; embedded `en`/`ur`/`sd` localization catalogs with runtime RTL switching; localized mapping of API error codes; shell bootstrap refresh and retryable API-unreachable banner. Desktop talks HTTP only.
+- Still deferred/documented: authentication and password hashing, authorization enforcement, LAN binding/TLS, purchase returns, batch/expiry workflows, stock counts/transfers, payment/expense reversal endpoints, idempotency middleware, receipt printing/templates, backup/restore and cloud sync (see `DECISIONS.md`).
 
 ## 2. Technology stack and zero-cost policy
 
@@ -49,36 +50,39 @@ flowchart TB
 src/
   KiryanaPOS.Domain/          entities (Core, Catalog, Inventory, Sales, Purchasing, Parties, Finance, SystemManagement),
                              MoneyMath, QuantityMath, WeightedAverageCost, Entity/Auditable/SoftDeletable, enums
-  KiryanaPOS.Application/    ApplicationLayer marker; future use cases and interfaces (currently no workflows)
-  KiryanaPOS.Contracts/      shared DTOs (HealthResponse)
+  KiryanaPOS.Application/    service interfaces, AppException, sale/purchase calculators, discount allocator
+  KiryanaPOS.Contracts/      shared DTOs for setup, catalog, parties, sales, purchasing, cash, reports and health
   KiryanaPOS.Infrastructure/ KiryanaDbContext, configurations by module, initial migration, SqliteSchemaSql triggers,
-                             DatabaseInitializer, SqliteTransactionManager, NumberSequenceAllocator, DI extension
-  KiryanaPOS.Api/            Program.cs, appsettings, launchSettings, health endpoints, Serilog, Swagger
-  KiryanaPOS.Desktop/        Avalonia app, MainWindow, MainWindowViewModel, LocalizationService + embedded en/ur/sd JSON
+                             DatabaseInitializer, SqliteTransactionManager, NumberSequenceAllocator,
+                             services (Catalog, Party, Sales, Purchasing, Cash, Report, StoreSetupSeeder, PostingSupport), DI extension
+  KiryanaPOS.Api/            Program.cs, PosApiEndpoints, ProblemWriter, appsettings, launchSettings, health endpoints, Serilog, Swagger
+  KiryanaPOS.Desktop/        Avalonia app, MainWindow, shell/page viewmodels+views, ApiClient, Formatters,
+                             LocalizationService/LocalizationManager/LocalizedText + embedded en/ur/sd JSON
 tests/
-  KiryanaPOS.UnitTests/           MoneyMath/QuantityMath and WeightedAverageCost tests
-  KiryanaPOS.IntegrationTests/    real SQLite file-per-test migration, constraint, trigger, numbering/concurrency tests
+  KiryanaPOS.UnitTests/           MoneyMath/QuantityMath, WeightedAverageCost and Sale/Purchase calculator tests
+  KiryanaPOS.IntegrationTests/    real SQLite file-per-test migration, constraint, trigger, numbering/concurrency tests,
+                                 end-to-end WorkflowTests and DocumentationTests
 docs/                         REQUIREMENTS, ARCHITECTURE, DATABASE, ERD, BUSINESS_RULES, DECISIONS, LICENSES
 ```
 
 ### 3.2 Layer responsibilities
 
 - **Domain** owns entity state, invariants expressible without infrastructure, enum definitions, and pure integer math (`MoneyMath`, `QuantityMath`, `WeightedAverageCost`). It must remain UI- and database-independent.
-- **Application** (next milestone) will implement command/query handlers: posting sales/purchases/returns/payments/expenses/adjustments/transfers, validation, journal construction, subledger updates, number allocation via interfaces, idempotency and authorization checks. Each command is one atomic transaction.
-- **Infrastructure** owns EF mapping, SQLite specifics (UTC ticks, WAL, `BEGIN IMMEDIATE`), migrations, triggers, allocator implementation, initializer and repositories/unit-of-work adapters.
-- **Api** exposes versioned REST endpoints, maps exceptions to RFC 7807 ProblemDetails, configures auth (future), Swagger in Development, health checks and structured logging. It is the only DB writer/reader process.
-- **Desktop** contains views/viewmodels only, binds to `Contracts` DTOs and localized resources. MVVM via CommunityToolkit.Mvvm source generators. No business rules, no direct SQL. (The current minimum shell has no API client yet; the Desktop project does not yet reference `Contracts` until the first real endpoint is integrated.)
+- **Application** defines service abstractions (`IApplicationServices.cs`), `AppException` (machine code + validation/conflict/not-found semantics), deterministic `DiscountAllocator`, and integer-safe `SaleCalculator`/`PurchaseCalculator`. Concrete transactional posting services live in Infrastructure behind those interfaces; business rules stay UI-independent and Domain has no infrastructure dependencies.
+- **Infrastructure** owns EF mapping, SQLite specifics (UTC ticks, WAL, `BEGIN IMMEDIATE`), migrations, triggers, allocator implementation, initializer, `PostingSupport` (posting context, cash availability, journals, audit, numbering), posting services (`CatalogService`, `PartyService`, `SalesService`, `PurchasingService`, `CashService`), `ReportService` and `StoreSetupSeeder`.
+- **Api** exposes REST endpoints under `/api` (`PosApiEndpoints`), maps exceptions to RFC 7807 ProblemDetails with machine `code` (`ProblemWriter`), configures auth (future), Swagger in Development, health checks and structured logging. It is the only DB writer/reader process.
+- **Desktop** contains views/viewmodels, `ApiClient`, `Formatters` and localized embedded catalogs; it binds to `Contracts` DTOs and server DTOs over HTTP only. MVVM via CommunityToolkit.Mvvm. No business rules, no direct SQL, no direct SQLite access.
 
 ## 4. Data architecture
 
-- **Database:** SQLite file (`App_Data/kiryana.db` by default) with WAL, foreign keys ON, and a busy timeout. All schema changes are EF Core migrations; the initial migration creates 65 tables, 31 triggers and seed language rows.
+- **Database:** SQLite file (`App_Data/kiryana.db` by default) with WAL, foreign keys ON, and a busy timeout. All schema changes are EF Core migrations; the initial migration creates 65 tables, 31 triggers and seed language rows. `StoreSetupSeeder` adds the idempotent local baseline (store/branch, `owner` with sentinel password `!local-operator-mode`, roles/permissions, accounts, units, categories, payment methods, expense categories, open fiscal year and initial zero-float cash session).
 - **Single writer:** `SqliteTransactionManager.BeginImmediateAsync` issues `BEGIN IMMEDIATE` to take the write lock before reading stock/balances/sequence values. This serializes short posting transactions on one host and prevents lost updates and negative stock without relying on optimistic retries. Readers use WAL snapshots.
 - **Timestamps:** every `DateTimeOffset` is converted to UTC ticks (`INTEGER`) by `UtcDateTimeOffsetConverter`; the model snapshot/migration use `INTEGER`, not SQLite text dates, because EF Core cannot translate `ORDER BY` on `DateTimeOffset` text columns. `DateOnly` stays ISO text.
 - **Money and quantity:** integer paisa/milli-unit/micro-paisa/basis points only. `Int128` intermediates prevent overflow. Tests cover rounding and weekly-average behaviour.
 - **IDs:** UUIDv7 generated in the application (`Guid.CreateVersion7()`) so disconnected terminals can create globally unique keys. SQLite stores them as TEXT.
 - **Immutability:** append-only tables and posted headers are protected in the ORM (`SaveChanges` rejects deletes of protected types) and by 31 SQLite triggers (append-only UPDATE/DELETE bans, header DELETE bans, draft-only DELETE conditions). Corrections are linked reversals.
 - **Numbering:** `NumberSequences` unique per branch/document type/series/period; allocator runs inside the caller's transaction and increments `RowVersion`; rollback returns the number. Document format and policies are in `BUSINESS_RULES.md` section 14.
-- **Concurrency:** `RowVersion` on mutable rows (updated automatically by EF) plus the immediate write lock. Stale client versions will surface as HTTP 409 once update endpoints exist.
+- **Concurrency:** `RowVersion` on mutable rows (updated automatically by EF) plus the immediate write lock. Concurrency failures map to HTTP 409 `concurrency_conflict`.
 - **Subledgers and control accounts:** `CustomerLedgerEntries`/`SupplierLedgerEntries` are append-only running-balance ledgers; `JournalLines` tag customer/supplier on AR/AP control lines. `Customers.BalancePaisa`/`Suppliers.BalancePaisa` are projections maintained in the same transaction. `BUSINESS_RULES.md` section 13.2 defines the tie-out.
 
 See `DATABASE.md` for all 65 tables, exact columns/indexes/checks, and `ERD.md` for diagrams.
@@ -104,25 +108,35 @@ sequenceDiagram
     API-->>UI: 201/200 DTO (or ProblemDetails on failure/rollback)
 ```
 
-Planned rule: if any step throws (stock shortage, constraint/trigger, numbering, journal imbalance, concurrency conflict), the transaction rolls back completely and no number is consumed. The API process also applies migrations at startup (configurable with `Database:ApplyMigrationsOnStartup`; default true).
+Implemented rule: if any step throws (stock shortage, constraint/trigger, numbering, journal imbalance, insufficient drawer cash, concurrency conflict), the transaction rolls back completely and no number is consumed. Idempotency-key middleware is still future work (the `IdempotencyKeys` schema exists). The API process applies migrations at startup (configurable with `Database:ApplyMigrationsOnStartup`; default true).
 
 ## 6. API surface in this milestone
 
 - `GET /api/health/live` — liveness JSON (`HealthResponse` from `Contracts`).
 - `GET /api/health/ready` — verifies SQLite connectivity and no pending migrations; returns 200 or ProblemDetails 503.
-- `GET /` — redirects to `/swagger` (Swagger UI is enabled in Development only).
-- Startup: Serilog request/host logging to console and rolling daily file logs (`logs/kiryana-.log`, 14 files retained), ProblemDetails for unhandled exceptions and status codes, migration initializer.
+- `GET /api/bootstrap` — store/branch/operator overview, business date, open cash session expected cash and catalogs/parties.
+- Catalog: `GET /api/products`, `POST /api/products` (create/update product, base unit, sale price, tax rate, reorder level, optional opening stock/cost).
+- Parties: `GET|POST /api/customers`, `POST /api/customers/{id}/payments`, `GET|POST /api/suppliers`, `POST /api/suppliers/{id}/payments`.
+- Sales: `GET /api/sales`, `GET /api/sales/{id}`, `POST /api/sales`, `POST /api/sales/{id}/returns`.
+- Purchasing: `GET /api/purchases`, `GET /api/purchases/{id}`, `POST /api/purchases`.
+- Cash and expenses: `GET /api/cash/status`, `POST /api/cash/open`, `POST /api/cash/close`, `POST /api/expenses`.
+- Reports: `GET /api/reports/dashboard`, `GET /api/reports/overview?from=yyyy-MM-dd&to=yyyy-MM-dd`.
+- Errors use RFC 7807 ProblemDetails (`application/problem+json`) with `code` and `detail`; known codes include validation codes (`insufficient_cash`, `cash_drawer_overdrawn`, `credit_requires_customer`, `supplier_invoice_duplicate`, `batch_tracking_not_supported`, `cash_session_required`) and `concurrency_conflict`, `not_found`, `invalid_request`, `invalid_json`, `server_error`.
+- `GET /` redirects to `/swagger` (Swagger UI enabled in Development only).
+- Startup: Serilog request/host logging to console and rolling daily file logs (`logs/kiryana-.log`, 14 files retained), ProblemDetails for unhandled exceptions and status codes, migration initializer and local baseline seeder.
 - Binding: `http://127.0.0.1:5187` by default (loopback only) until authentication and the LAN binding policy are implemented. Do not expose the API on `0.0.0.0` before auth/TLS decisions.
-- No business endpoints exist yet. Authentication, authorization, rate limiting, CORS, API versioning and idempotency middleware are part of the next milestone.
+- Deferred API work: authentication/authorization enforcement, rate limiting, CORS, API versioning, idempotency middleware, purchase returns, adjustments/counts/transfers, reversals and printing.
 
 ## 7. Desktop architecture
 
 - `Program.cs` starts Avalonia with platform detection (Windows/macOS/Linux). Avalonia 12.2.2 is pinned; 11.3.24 remains a documented fallback if API incompatibility is found later.
 - `App.axaml` uses `FluentTheme` only — no premium theme or control package.
-- `MainWindow.axaml` uses compiled bindings to `MainWindowViewModel`. All visible text is bound from `LocalizationService`; there are no literal UI strings in XAML. Selecting a language switches all labels and sets `FlowDirection` to `RightToLeft` for Urdu/Sindhi and `LeftToRight` for English.
-- `LocalizationService` loads embedded JSON catalogs (`en.json`, `ur.json`, `sd.json`) from the assembly and falls back to English for missing keys; a missing key in both throws. Adding a language means adding a catalog and `LanguageOption`, not editing views.
-- The Desktop project does not yet reference an HTTP client package; when API integration begins the preferred free choice is built-in `System.Net.Http.HttpClient` (with `IHttpClientFactory` if needed) rather than a paid SDK.
-- Fonts: the initial shell relies on platform font fallback for Urdu/Sindhi; bundling OFL-licensed Noto fonts is recommended for consistent shaping on all machines (zero cost, but a packaging decision).
+- `MainWindowViewModel` hosts page viewmodels cached for the app lifetime (so POS cart state survives navigation), refreshes bootstrap/store/business-date/cash-drawer info on navigation and after page `DataChanged` notifications, and shows a retryable API-unreachable banner. `PageViewModel` provides the shared busy/error/data-changed pattern.
+- `ApiClient` uses built-in `System.Net.Http.HttpClient` (no paid SDK), defaults to `http://127.0.0.1:5187`, honors `KIRYANA_API_URL`, maps ProblemDetails `code` values to localized error keys and surfaces timeouts/unreachable responses distinctly. `Formatters` parses/formats money with integer arithmetic.
+- Pages are implemented for Dashboard, POS, Sales (detail/payments/returns), Products (list/search/create/edit), Purchases (list/detail/create with supplier hints), Parties (customers/suppliers, editor, receipts/payments), Cash & Expenses (session/cash movements/expenses) and Reports (KPIs, daily sales, payment methods, top products, trial balance, party balances).
+- `MainWindow.axaml` and page views use compiled bindings. All visible text resolves through `LocalizationService`/`LocalizedText` from embedded catalogs; XAML contains no literal user-facing strings. Selecting a language switches all labels and sets `FlowDirection` to `RightToLeft` for Urdu/Sindhi and `LeftToRight` for English while preserving loaded data.
+- `LocalizationService`/`LocalizationManager` load embedded JSON catalogs (`en.json`, `ur.json`, `sd.json`) and fall back to English for missing keys; a missing key in both throws. Adding a language means adding a catalog and `LanguageOption`, not editing views. Validation tooling checks key and placeholder parity across catalogs and scans referenced keys.
+- Fonts: the app relies on platform font fallback for Urdu/Sindhi; bundling OFL-licensed Noto fonts is recommended for consistent shaping on all machines (zero cost, but a packaging decision).
 
 ## 8. Offline-first and LAN deployment
 
@@ -136,7 +150,7 @@ Planned rule: if any step throws (stock shortage, constraint/trigger, numbering,
 
 - Password/PIN storage uses salted slow hashes only (`Users.PasswordHash`/`PinHash` text fields); exact free library/hash parameters are **[OPEN]** (proposed: ASP.NET Core Identity `PasswordHasher<T>`/PBKDF2 or Argon2 via a free OSS library).
 - Refresh tokens are stored only as hashes (`UserSessions.RefreshTokenHash`); token family and revocation fields support rotation/reuse detection. `SecurityStamp` supports session invalidation.
-- Audit trail: append-only `AuditLogs` records actor, correlation id, entity, before/after JSON for master changes (secrets excluded), outcome, request metadata.
+- Audit trail: append-only `AuditLogs` records actor, entity, action and summary for implemented postings/master changes (`PostingSupport.AddAudit`); before/after JSON, correlation id, outcome and request metadata for wider coverage remain future hardening. Secrets are excluded.
 - Least privilege: granular permission codes per role; system roles/accounts protected; financial documents immutable.
 - Local data at rest is not encrypted initially (SQLite file). Encryption at rest needs an OS-level (BitLocker) or SQLCipher decision; SQLCipher adds a native dependency and must be checked for zero-cost/compatibility before adoption. **[OPEN]**
 - Logs: Serilog writes application logs; do not log passwords, tokens, full payment references or sensitive audit payloads. Log directory is excluded from Git.
@@ -144,23 +158,23 @@ Planned rule: if any step throws (stock shortage, constraint/trigger, numbering,
 ## 10. Observability and operability
 
 - Serilog structured logs to console and rolling file with configurable levels in `appsettings.json` and `appsettings.Development.json`.
-- Health endpoints for liveness/readiness; future API tests can use the exposed `public partial class Program` with `WebApplicationFactory`.
-- Migrations: `DatabaseInitializer.InitializeAsync()` at startup; `dotnet ef` via local tool manifest for development. Backups are not automated yet; `BackupHistories` is the audit table for a future backup service. See `DATABASE.md` section 7 and `DECISIONS.md`.
-- Configuration: connection string `ConnectionStrings:Default`, `Database:ApplyMigrationsOnStartup`, logging levels and bind `Urls` in `appsettings.json`. App secrets must not be committed.
+- Health endpoints for liveness/readiness; workflow integration tests exercise services against fresh SQLite files. A `WebApplicationFactory` API test project remains future work.
+- Migrations: `DatabaseInitializer.InitializeAsync()` applies migrations, PRAGMAs and the idempotent local baseline seed at startup; `dotnet ef` via local tool manifest for development. Backups are not automated yet; `BackupHistories` is the audit table for a future backup service. See `DATABASE.md` section 7 and `DECISIONS.md`.
+- Configuration: connection string `ConnectionStrings:Default`, `Database:ApplyMigrationsOnStartup`, `Store:Name`/`Store:BranchName`/`Store:OperatorName` overrides, logging levels and bind `Urls` in `appsettings.json`. App secrets must not be committed.
 
 ## 11. Testing strategy
 
-- **Unit tests (`tests/KiryanaPOS.UnitTests`):** pure integer math (`MoneyMath` line/tax/rounding/prorate/range errors, `QuantityMath` conversions, `WeightedAverageCost` receipt blending, issues, zero-stock reset, zero-cost receipts). No database or UI.
-- **Integration tests (`tests/KiryanaPOS.IntegrationTests`):** 15 database tests create a fresh temp file-backed SQLite database each, run `MigrateAsync()`, use WAL and pooling disabled. They cover full schema/table/trigger/language seeding, core FK graph round-trip, check and unique constraint rejection, RowVersion concurrency, trigger and ORM immutability, sequential/rollback numbering and concurrent terminal allocation. A 16th test (`DocumentationTests`) asserts that `DATABASE.md` documents all 65 migrated tables exactly once and `ERD.md` defines an entity block for every table.
-- **Future API tests:** `WebApplicationFactory` with a temp SQLite file for health, auth, posting transaction rollback, idempotency, ProblemDetails and authorization.
-- **Future workflow tests:** per `BUSINESS_RULES.md` section 18, including ledger/control tie-outs and end-to-end posting.
+- **Unit tests (`tests/KiryanaPOS.UnitTests`):** 28 tests covering pure integer math (`MoneyMath` line/tax/rounding/prorate/range errors, `QuantityMath` conversions, `WeightedAverageCost` receipt blending, issues, zero-stock reset, zero-cost receipts), discount allocation and sale/purchase calculators. No database or UI.
+- **Integration tests (`tests/KiryanaPOS.IntegrationTests`):** 23 tests, each using a fresh temp file-backed SQLite database (WAL, pooling disabled). They cover full schema/table/trigger/language seeding, core FK graph round-trip, check and unique constraint rejection, RowVersion concurrency, trigger and ORM immutability, sequential/rollback/concurrent numbering, end-to-end workflows (`WorkflowTests`: products/opening stock, sales with tenders/credit/advance/return, purchases, parties/payments, cash sessions/expenses/overdraw guards, reports/trial balance, duplicate invoice), and `DocumentationTests` asserting `DATABASE.md` documents all 65 migrated tables exactly once and `ERD.md` defines an entity block for every table.
+- **Manual UI smoke verification:** desktop Release build plus end-to-end UI checks covering English/Urdu/Sindhi switching with loaded data, RTL, products/search/edit/duplicate errors, POS cash/credit/advance/payment-less flows, sale returns, purchases, parties, cash session open/close, expense overdraw error, reports, and API-unreachable retry banner.
+- **Future automated tests:** API-level `WebApplicationFactory` tests for auth, idempotency, ProblemDetails and authorization; UI automation; purchase returns, adjustments/counts/transfers and reversal workflows once implemented.
 - Tests use real SQLite rather than EF InMemory or SQLite in-memory because triggers, filtered indexes, immediate transactions and WAL semantics are part of the design.
 
 ## 12. Deployment and zero-cost distribution
 
 - Development prerequisites: .NET 10 SDK (`10.0.401`), Git, optional VS Code + Avalonia extension. `dotnet tool restore` installs `dotnet-ef`.
 - Build: `dotnet build KiryanaPOS.sln`; test: `dotnet test KiryanaPOS.sln`; API run: `dotnet run --project src/KiryanaPOS.Api`; Desktop run: `dotnet run --project src/KiryanaPOS.Desktop`.
-- Create the first store/branch/admin and seed data via an onboarding command/UI to be built in the next milestone; the initial migration only seeds `Languages`.
+- First API startup migrates and seeds the idempotent baseline: store `MAIN`/Main Branch, local `owner` operator (sentinel `!local-operator-mode`, no login yet), roles/permissions, chart of accounts `1000`-`6400`, units, categories, payment methods, expense categories, open fiscal year and initial zero-float cash session. Store/branch/operator names can be configured with `Store:Name`, `Store:BranchName`, `Store:OperatorName`.
 - Distribution: self-contained or framework-dependent .NET 10 publish, Avalonia desktop executable, SQLite file under `App_Data` excluded from Git. No paid installers or hosted services required. Code signing certificates and paid store distribution are optional/paid and not required.
 - Git: repository `https://github.com/Ashfaque-Khan-AK/KiryanaPOS.git`, branch `main`; build outputs, databases, logs, user files and local env files are ignored by `.gitignore`.
 
@@ -169,9 +183,9 @@ Planned rule: if any step throws (stock shortage, constraint/trigger, numbering,
 | Risk | Impact | Mitigation / status |
 |---|---|---|
 | SQLite single-writer contention under many LAN terminals | busy waits, slow checkouts | short immediate transactions, WAL, retry/backoff, index discipline; future PostgreSQL target for larger stores. |
-| Rounding mismatches between line, invoice and stock values | out-of-balance journals or value drift | integer math helpers and tests; deterministic remainder allocation; workflow integration tests required. |
-| Weighted average + purchase-return variance misunderstanding | wrong COGS/inventory/accounting | documented formulas and proposed accounts; accountant sign-off is an open item before workflow implementation. |
-| Tax treatment unclear | non-compliant invoices/receipts | schema supports per-product rates and separated tax fields; decision required before workflows. |
-| Localization gaps/RTL layout issues | poor Urdu/Sindhi UX | no hardcoded UI strings, embedded catalogs, RTL flow direction; full catalog and font bundling in a later UI milestone. |
-| Unauthorized LAN access before auth | data exposure | loopback-only default binding until authentication/HTTPS policy is implemented. |
-| False confidence from a passing build | untested workflows | docs distinguish implemented schema/math/tests from planned workflows; no UI claiming unverified features. |
+| Rounding mismatches between line, invoice and stock values | out-of-balance journals or value drift | integer math helpers and tests; deterministic largest-remainder discount allocation; workflow integration tests assert balanced journals and report totals. |
+| Weighted average + purchase-return variance misunderstanding | wrong COGS/inventory/accounting | documented formulas, seeded `4300` purchase price variance; sales/purchases implemented; purchase returns still deferred for accountant sign-off. |
+| Tax treatment unclear | non-compliant invoices/receipts | tax-exclusive pricing and capitalized non-recoverable purchase tax implemented as working defaults; final treatment remains open in ADR-020/028. |
+| Localization gaps/RTL layout issues | poor Urdu/Sindhi UX | full implemented-screen catalogs `en/ur/sd` with parity checks, localized error code mapping and RTL flow direction verified with loaded data; bundled fonts remain a packaging decision. |
+| Unauthorized LAN access before auth | data exposure | loopback-only default binding until authentication/HTTPS policy is implemented; local operator mode has no login yet. |
+| False confidence from a passing build | untested workflows | docs distinguish implemented workflows from deferred ones; automated unit/integration tests and manual UI smoke checks cover current screens; remaining gaps listed in REQUIREMENTS.md/DECISIONS.md. |

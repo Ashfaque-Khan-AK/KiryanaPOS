@@ -1,0 +1,25 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:KiryanaPOS.Desktop.ViewModels"
+             xmlns:loc="using:KiryanaPOS.Desktop.Localization"
+             xmlns:views="using:KiryanaPOS.Desktop.Views"
+             x:Class="KiryanaPOS.Desktop.Views.PartiesView"
+             x:DataType="vm:PartiesViewModel">
+  <Grid RowDefinitions="Auto,*" RowSpacing="14">
+    <loc:LocalizedText Grid.Row="0" Key="Parties.Title" Classes="pageTitle" />
+    <TabControl Grid.Row="1">
+      <TabItem>
+        <TabItem.Header>
+          <loc:LocalizedText Key="Parties.Customers" FontWeight="SemiBold" />
+        </TabItem.Header>
+        <views:PartySectionView DataContext="{Binding Customers}" Margin="0,10,0,0" />
+      </TabItem>
+      <TabItem>
+        <TabItem.Header>
+          <loc:LocalizedText Key="Parties.Suppliers" FontWeight="SemiBold" />
+        </TabItem.Header>
+        <views:PartySectionView DataContext="{Binding Suppliers}" Margin="0,10,0,0" />
+      </TabItem>
+    </TabControl>
+  </Grid>
+</UserControl>

@@ -5,5 +5,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\KiryanaPOS.Domain\KiryanaPOS.Domain.csproj" />
+    <ProjectReference Include="..\KiryanaPOS.Contracts\KiryanaPOS.Contracts.csproj" />
   </ItemGroup>
 </Project>

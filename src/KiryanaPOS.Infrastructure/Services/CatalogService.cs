@@ -1,0 +1,532 @@
+using System.Globalization;
+using KiryanaPOS.Application.Abstractions;
+using KiryanaPOS.Application.Common;
+using KiryanaPOS.Contracts.Catalog;
+using KiryanaPOS.Contracts.Common;
+using KiryanaPOS.Contracts.Parties;
+using KiryanaPOS.Contracts.Setup;
+using KiryanaPOS.Domain.Catalog;
+using KiryanaPOS.Domain.Common;
+using KiryanaPOS.Domain.Finance;
+using KiryanaPOS.Domain.Inventory;
+using KiryanaPOS.Domain.Parties;
+using KiryanaPOS.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace KiryanaPOS.Infrastructure.Services;
+
+public sealed class CatalogService : ICatalogService
+{
+    private readonly KiryanaDbContext _db;
+    private readonly INumberSequenceAllocator _allocator;
+
+    public CatalogService(KiryanaDbContext db, INumberSequenceAllocator allocator)
+    {
+        _db = db;
+        _allocator = allocator;
+    }
+
+    public async Task<BootstrapDto> GetBootstrapAsync(CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+
+        var openSession = await _db.CashSessions
+            .Where(session => session.BranchId == context.Branch.Id && session.Status == CashSessionStatus.Open)
+            .OrderByDescending(session => session.OpenedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        OpenCashSessionDto? openSessionDto = null;
+        if (openSession is not null)
+        {
+            var expected = await PostingSupport.ExpectedCashAsync(_db, openSession, cancellationToken);
+            openSessionDto = new OpenCashSessionDto(
+                openSession.Id,
+                openSession.DocumentNumber,
+                openSession.OpenedAtUtc,
+                openSession.OpeningFloatPaisa,
+                expected);
+        }
+
+        var store = new StoreOverviewDto(
+            context.Store.Id,
+            context.Store.Code,
+            context.Store.Name,
+            context.Branch.Id,
+            context.Branch.Code,
+            context.Branch.Name,
+            context.Operator.FullName,
+            context.Store.CurrencyCode,
+            context.Store.TimeZoneId,
+            context.BusinessDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            openSessionDto);
+
+        var units = await _db.Units
+            .Where(unit => unit.IsActive)
+            .OrderBy(unit => unit.Name)
+            .Select(unit => new UnitDto(unit.Id, unit.Code, unit.Name, unit.Symbol))
+            .ToListAsync(cancellationToken);
+
+        var categories = await _db.Categories
+            .Where(category => category.StoreId == context.Store.Id && !category.IsDeleted && category.IsActive)
+            .OrderBy(category => category.SortOrder)
+            .ThenBy(category => category.Name)
+            .Select(category => new CategoryDto(category.Id, category.Code, category.Name))
+            .ToListAsync(cancellationToken);
+
+        var methods = await _db.PaymentMethods
+            .Where(method => method.StoreId == context.Store.Id && !method.IsDeleted && method.IsActive)
+            .OrderBy(method => method.SortOrder)
+            .ThenBy(method => method.Name)
+            .Select(method => new PaymentMethodDto(
+                method.Id,
+                method.Code,
+                method.Name,
+                method.Kind.ToString(),
+                method.IsCashDrawer,
+                method.RequiresReference))
+            .ToListAsync(cancellationToken);
+
+        var customers = await _db.Customers
+            .Where(customer => customer.StoreId == context.Store.Id && !customer.IsDeleted)
+            .OrderBy(customer => customer.Name)
+            .Select(customer => new CustomerDto(
+                customer.Id,
+                customer.Code,
+                customer.Name,
+                customer.Phone,
+                customer.AddressLine1,
+                customer.CreditLimitPaisa,
+                customer.BalancePaisa,
+                customer.IsActive))
+            .ToListAsync(cancellationToken);
+
+        var suppliers = await _db.Suppliers
+            .Where(supplier => supplier.StoreId == context.Store.Id && !supplier.IsDeleted)
+            .OrderBy(supplier => supplier.Name)
+            .Select(supplier => new SupplierDto(
+                supplier.Id,
+                supplier.Code,
+                supplier.Name,
+                supplier.Phone,
+                supplier.AddressLine1,
+                supplier.CreditLimitPaisa,
+                supplier.BalancePaisa,
+                supplier.IsActive))
+            .ToListAsync(cancellationToken);
+
+        return new BootstrapDto(store, units, categories, methods, customers, suppliers);
+    }
+
+    public async Task<IReadOnlyList<ProductDto>> GetProductsAsync(CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var products = await _db.Products
+            .Where(product => product.StoreId == context.Store.Id && !product.IsDeleted)
+            .OrderBy(product => product.Name)
+            .ToListAsync(cancellationToken);
+
+        if (products.Count == 0)
+        {
+            return [];
+        }
+
+        var productIds = products.Select(product => product.Id).ToList();
+        var units = await _db.Units.ToDictionaryAsync(unit => unit.Id, cancellationToken);
+
+        var categories = await _db.Categories
+            .Where(category => category.StoreId == context.Store.Id)
+            .Select(category => new { category.Id, category.Name })
+            .ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
+
+        var productUnits = await _db.ProductUnits
+            .Where(unit => productIds.Contains(unit.ProductId))
+            .ToListAsync(cancellationToken);
+        var defaultUnits = productUnits
+            .GroupBy(unit => unit.ProductId)
+            .ToDictionary(
+                group => group.Key,
+                group => group
+                    .OrderByDescending(unit => unit.IsActive)
+                    .ThenByDescending(unit => unit.IsDefaultSaleUnit)
+                    .ThenByDescending(unit => unit.IsBaseUnit)
+                    .ThenBy(unit => unit.CreatedAtUtc)
+                    .First());
+
+        var priceAsOf = DateTimeOffset.UtcNow;
+        var prices = await _db.ProductPrices
+            .Where(price => productIds.Contains(price.ProductId)
+                            && price.PriceType == PriceType.Retail
+                            && price.IsActive
+                            && price.EffectiveFromUtc <= priceAsOf)
+            .OrderByDescending(price => price.EffectiveFromUtc)
+            .ToListAsync(cancellationToken);
+        var priceByUnit = prices
+            .GroupBy(price => price.ProductUnitId)
+            .ToDictionary(group => group.Key, group => group.First().AmountPaisa);
+
+        var balances = await _db.StockBalances
+            .Where(balance => balance.BranchId == context.Branch.Id && productIds.Contains(balance.ProductId))
+            .ToDictionaryAsync(balance => balance.ProductId, cancellationToken);
+
+        var result = new List<ProductDto>(products.Count);
+        foreach (var product in products)
+        {
+            var defaultUnit = defaultUnits.GetValueOrDefault(product.Id);
+            var unitId = defaultUnit?.UnitId ?? product.BaseUnitId;
+            var unit = units.GetValueOrDefault(unitId);
+            var productUnitId = defaultUnit?.Id ?? Guid.Empty;
+            var salePrice = priceByUnit.GetValueOrDefault(productUnitId);
+            var balance = balances.GetValueOrDefault(product.Id);
+            var quantity = balance?.QuantityMilli ?? 0;
+            var averageMicro = balance?.AverageCostMicroPaisa ?? 0;
+            var reorder = balance?.ReorderLevelMilli ?? 0;
+
+            result.Add(new ProductDto(
+                product.Id,
+                product.Sku,
+                product.Name,
+                product.CategoryId,
+                product.CategoryId is { } categoryId ? categories.GetValueOrDefault(categoryId) : null,
+                product.BaseUnitId,
+                productUnitId,
+                unit?.Name ?? "Unit",
+                unit?.Symbol ?? string.Empty,
+                salePrice,
+                MoneyMath.RoundDivide(averageMicro, WeightedAverageCost.MicroPaisaPerPaisa),
+                quantity,
+                WeightedAverageCost.ValuePaisa(quantity, averageMicro),
+                reorder,
+                PostingSupport.IsLowStock(product.IsStockTracked, quantity, reorder),
+                product.TaxRateBasisPoints,
+                product.IsStockTracked,
+                product.IsActive));
+        }
+
+        return result;
+    }
+
+    public async Task<SaveProductResultDto> SaveProductAsync(SaveProductRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var sku = (request.Sku ?? string.Empty).Trim();
+        var name = (request.Name ?? string.Empty).Trim();
+        if (sku.Length == 0 || name.Length == 0)
+        {
+            throw AppException.Validation("product_required", "SKU and product name are required.");
+        }
+
+        if (sku.Length > 64 || name.Length > 200)
+        {
+            throw AppException.Validation("text_too_long", "SKU or product name is too long.");
+        }
+
+        if (request.SalePricePaisa < 0 || request.ReorderLevelMilli < 0 || request.OpeningQuantityMilli < 0 || request.OpeningUnitCostPaisa < 0)
+        {
+            throw AppException.Validation("price_invalid", "Price, reorder level and opening stock values cannot be negative.");
+        }
+
+        if (request.TaxRateBasisPoints is < 0 or > 10_000)
+        {
+            throw AppException.Validation("tax_rate_invalid", "Tax rate must be between 0 and 10000 basis points.");
+        }
+
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+
+        var unit = await _db.Units.FirstOrDefaultAsync(item => item.Id == request.BaseUnitId && item.IsActive, cancellationToken)
+                   ?? throw AppException.Validation("unit_invalid", "Select an active base unit.");
+
+        if (request.CategoryId is { } categoryId)
+        {
+            var categoryExists = await _db.Categories.AnyAsync(
+                item => item.Id == categoryId && item.StoreId == context.Store.Id && !item.IsDeleted,
+                cancellationToken);
+            if (!categoryExists)
+            {
+                throw AppException.Validation("category_invalid", "Select a valid category.");
+            }
+        }
+
+        var existingSkus = await _db.Products
+            .Where(item => item.StoreId == context.Store.Id)
+            .Select(item => new { item.Id, item.Sku })
+            .ToListAsync(cancellationToken);
+        if (existingSkus.Any(item => item.Id != request.Id && string.Equals(item.Sku, sku, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw AppException.Conflict("sku_duplicate", $"SKU '{sku}' is already in use.");
+        }
+
+        if (request.Id is null)
+        {
+            if (request.OpeningQuantityMilli > 0 && request.OpeningUnitCostPaisa == 0)
+            {
+                // Zero-cost opening stock is allowed (free samples), so this is not an error.
+            }
+
+            var periodId = request.OpeningQuantityMilli > 0
+                ? await PostingSupport.EnsureOpenPeriodAsync(_db, context.Store.Id, context.BusinessDate, cancellationToken)
+                : Guid.Empty;
+            var accounts = request.OpeningQuantityMilli > 0
+                ? await PostingSupport.GetAccountIdsAsync(_db, context.Store.Id, cancellationToken)
+                : new Dictionary<string, Guid>();
+
+            var openingTotalCost = MoneyMath.LineAmount(request.OpeningQuantityMilli, request.OpeningUnitCostPaisa);
+            string? adjustmentNumber = null;
+            string? journalNumber = null;
+            if (request.OpeningQuantityMilli > 0)
+            {
+                adjustmentNumber = await PostingSupport.ReserveNumberAsync(_db, _allocator, context, DocumentType.StockAdjustment, cancellationToken);
+                if (openingTotalCost > 0)
+                {
+                    journalNumber = await PostingSupport.ReserveNumberAsync(_db, _allocator, context, DocumentType.JournalEntry, cancellationToken);
+                }
+            }
+
+            var product = new Product
+            {
+                StoreId = context.Store.Id,
+                CategoryId = request.CategoryId,
+                BaseUnitId = unit.Id,
+                Sku = sku,
+                Name = name,
+                IsStockTracked = true,
+                IsBatchTracked = false,
+                IsExpiryTracked = false,
+                TaxRateBasisPoints = request.TaxRateBasisPoints,
+                IsActive = request.IsActive,
+                CreatedAtUtc = now,
+                CreatedByUserId = context.Operator.Id,
+                RowVersion = 1
+            };
+            _db.Products.Add(product);
+
+            var productUnit = new ProductUnit
+            {
+                ProductId = product.Id,
+                UnitId = unit.Id,
+                ConversionNumerator = 1,
+                ConversionDenominator = 1,
+                IsBaseUnit = true,
+                IsDefaultSaleUnit = true,
+                IsDefaultPurchaseUnit = true,
+                IsActive = true,
+                CreatedAtUtc = now,
+                CreatedByUserId = context.Operator.Id,
+                RowVersion = 1
+            };
+            _db.ProductUnits.Add(productUnit);
+
+            _db.ProductPrices.Add(new ProductPrice
+            {
+                ProductId = product.Id,
+                ProductUnitId = productUnit.Id,
+                PriceType = PriceType.Retail,
+                AmountPaisa = request.SalePricePaisa,
+                EffectiveFromUtc = now,
+                IsActive = true,
+                CreatedAtUtc = now,
+                CreatedByUserId = context.Operator.Id,
+                RowVersion = 1
+            });
+
+            var balance = new StockBalance
+            {
+                BranchId = context.Branch.Id,
+                ProductId = product.Id,
+                QuantityMilli = 0,
+                AverageCostMicroPaisa = 0,
+                ReorderLevelMilli = request.ReorderLevelMilli,
+                UpdatedAtUtc = now,
+                RowVersion = 1
+            };
+            _db.StockBalances.Add(balance);
+
+            if (request.OpeningQuantityMilli > 0 && adjustmentNumber is not null)
+            {
+                var adjustment = new StockAdjustment
+                {
+                    StoreId = context.Store.Id,
+                    BranchId = context.Branch.Id,
+                    DocumentNumber = adjustmentNumber,
+                    AdjustmentType = AdjustmentType.Opening,
+                    AdjustmentDateUtc = now,
+                    Reason = "Opening stock",
+                    Status = AdjustmentStatus.Posted,
+                    PostedAtUtc = now,
+                    PostedByUserId = context.Operator.Id,
+                    Notes = "Created with product",
+                    CreatedAtUtc = now,
+                    CreatedByUserId = context.Operator.Id,
+                    RowVersion = 1
+                };
+                _db.StockAdjustments.Add(adjustment);
+
+                var item = new StockAdjustmentItem
+                {
+                    StockAdjustmentId = adjustment.Id,
+                    ProductId = product.Id,
+                    QuantityMilli = request.OpeningQuantityMilli,
+                    UnitCostMicroPaisa = checked(request.OpeningUnitCostPaisa * WeightedAverageCost.MicroPaisaPerPaisa),
+                    TotalCostPaisa = openingTotalCost,
+                    CreatedAtUtc = now,
+                    CreatedByUserId = context.Operator.Id,
+                    RowVersion = 1
+                };
+                _db.StockAdjustmentItems.Add(item);
+
+                balance.AverageCostMicroPaisa = WeightedAverageCost.ApplyReceipt(0, 0, request.OpeningQuantityMilli, openingTotalCost);
+                balance.QuantityMilli = request.OpeningQuantityMilli;
+
+                _db.StockMovements.Add(new StockMovement
+                {
+                    StoreId = context.Store.Id,
+                    BranchId = context.Branch.Id,
+                    ProductId = product.Id,
+                    MovementType = StockMovementType.Opening,
+                    QuantityInMilli = request.OpeningQuantityMilli,
+                    QuantityOutMilli = 0,
+                    UnitCostMicroPaisa = item.UnitCostMicroPaisa,
+                    TotalCostPaisa = openingTotalCost,
+                    BalanceAfterMilli = request.OpeningQuantityMilli,
+                    SourceDocumentType = DocumentType.StockAdjustment,
+                    SourceDocumentId = adjustment.Id,
+                    SourceDocumentNumber = adjustmentNumber,
+                    SourceLineId = item.Id,
+                    OccurredAtUtc = now,
+                    CreatedAtUtc = now,
+                    CreatedByUserId = context.Operator.Id
+                });
+
+                if (openingTotalCost > 0 && journalNumber is not null)
+                {
+                    PostingSupport.AddJournal(
+                        _db,
+                        context,
+                        periodId,
+                        journalNumber,
+                        DocumentType.StockAdjustment,
+                        adjustment.Id,
+                        adjustmentNumber,
+                        $"Opening stock - {product.Sku}",
+                        [
+                            new JournalDraftLine(
+                                PostingSupport.RequireAccount(accounts, AccountCodes.Inventory),
+                                openingTotalCost,
+                                0,
+                                Description: "Opening inventory"),
+                            new JournalDraftLine(
+                                PostingSupport.RequireAccount(accounts, AccountCodes.OpeningBalanceEquity),
+                                0,
+                                openingTotalCost,
+                                Description: "Opening balance equity")
+                        ]);
+                }
+            }
+
+            PostingSupport.AddAudit(_db, context, "product.create", nameof(Product), product.Id, $"{sku} - {name}");
+            await _db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return new SaveProductResultDto(product.Id, product.Sku, product.Name, true);
+        }
+        else
+        {
+            var product = await _db.Products.FirstOrDefaultAsync(
+                item => item.Id == request.Id.Value && item.StoreId == context.Store.Id && !item.IsDeleted,
+                cancellationToken) ?? throw AppException.NotFound("Product was not found.");
+
+            if (product.BaseUnitId != request.BaseUnitId)
+            {
+                throw AppException.Validation("base_unit_locked", "The base unit cannot be changed after a product is created.");
+            }
+
+            product.Sku = sku;
+            product.Name = name;
+            product.CategoryId = request.CategoryId;
+            product.TaxRateBasisPoints = request.TaxRateBasisPoints;
+            product.IsActive = request.IsActive;
+            product.UpdatedAtUtc = now;
+            product.UpdatedByUserId = context.Operator.Id;
+
+            var balance = await _db.StockBalances.FirstOrDefaultAsync(
+                item => item.BranchId == context.Branch.Id && item.ProductId == product.Id,
+                cancellationToken);
+            if (balance is null)
+            {
+                _db.StockBalances.Add(new StockBalance
+                {
+                    BranchId = context.Branch.Id,
+                    ProductId = product.Id,
+                    ReorderLevelMilli = request.ReorderLevelMilli,
+                    UpdatedAtUtc = now,
+                    RowVersion = 1
+                });
+            }
+            else
+            {
+                balance.ReorderLevelMilli = request.ReorderLevelMilli;
+                balance.UpdatedAtUtc = now;
+            }
+
+            var productUnit = await _db.ProductUnits
+                .Where(item => item.ProductId == product.Id && item.IsBaseUnit)
+                .OrderByDescending(item => item.IsActive)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (productUnit is null)
+            {
+                productUnit = new ProductUnit
+                {
+                    ProductId = product.Id,
+                    UnitId = product.BaseUnitId,
+                    ConversionNumerator = 1,
+                    ConversionDenominator = 1,
+                    IsBaseUnit = true,
+                    IsDefaultSaleUnit = true,
+                    IsDefaultPurchaseUnit = true,
+                    IsActive = true,
+                    CreatedAtUtc = now,
+                    CreatedByUserId = context.Operator.Id,
+                    RowVersion = 1
+                };
+                _db.ProductUnits.Add(productUnit);
+            }
+
+            var prices = await _db.ProductPrices
+                .Where(item => item.ProductUnitId == productUnit.Id && item.PriceType == PriceType.Retail)
+                .OrderByDescending(item => item.EffectiveFromUtc)
+                .ToListAsync(cancellationToken);
+            var currentPrice = prices.FirstOrDefault(item => item.IsActive);
+            if (currentPrice is null || currentPrice.AmountPaisa != request.SalePricePaisa)
+            {
+                var latestFrom = prices.Count == 0 ? DateTimeOffset.MinValue : prices.Max(item => item.EffectiveFromUtc);
+                var newFrom = now > latestFrom ? now : latestFrom.AddTicks(1);
+                foreach (var price in prices.Where(item => item.IsActive))
+                {
+                    price.IsActive = false;
+                    price.EffectiveToUtc = newFrom;
+                    price.UpdatedAtUtc = now;
+                    price.UpdatedByUserId = context.Operator.Id;
+                }
+
+                _db.ProductPrices.Add(new ProductPrice
+                {
+                    ProductId = product.Id,
+                    ProductUnitId = productUnit.Id,
+                    PriceType = PriceType.Retail,
+                    AmountPaisa = request.SalePricePaisa,
+                    EffectiveFromUtc = newFrom,
+                    IsActive = true,
+                    CreatedAtUtc = now,
+                    CreatedByUserId = context.Operator.Id,
+                    RowVersion = 1
+                });
+            }
+
+            PostingSupport.AddAudit(_db, context, "product.update", nameof(Product), product.Id, $"{sku} - {name}");
+            await _db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return new SaveProductResultDto(product.Id, product.Sku, product.Name, false);
+        }
+    }
+}

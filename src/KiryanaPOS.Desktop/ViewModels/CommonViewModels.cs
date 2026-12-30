@@ -1,0 +1,186 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using KiryanaPOS.Contracts.Common;
+using KiryanaPOS.Desktop.Localization;
+using KiryanaPOS.Desktop.Services;
+
+namespace KiryanaPOS.Desktop.ViewModels;
+
+public sealed record NavigationItem(string Key, string Glyph);
+
+public sealed record CustomerOption(Guid? Id, string Name);
+
+public static class DisplayText
+{
+    public static string Status(string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status))
+        {
+            return string.Empty;
+        }
+
+        return LocalizationManager.Instance.GetOrRaw("Status." + status, status);
+    }
+
+    public static string Customer(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? LocalizationManager.Instance.Get("WalkInCustomer") : name;
+
+    public static string Error(Exception exception)
+    {
+        if (exception is PosApiException apiException)
+        {
+            return LocalizationManager.Instance.GetError(apiException.Code, apiException.Detail);
+        }
+
+        return LocalizationManager.Instance.Get("Error.Generic");
+    }
+}
+
+/// <summary>Shared busy/error/status handling for pages and independent page sections.</summary>
+public abstract partial class OperationViewModel : ObservableObject
+{
+    private Func<string>? _errorSource;
+    private Func<string>? _statusSource;
+
+    protected OperationViewModel(ApiClient api)
+    {
+        Api = api;
+    }
+
+    protected ApiClient Api { get; }
+
+    protected static LocalizationManager Loc => LocalizationManager.Instance;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotBusy))]
+    private bool _isBusy;
+
+    public bool IsNotBusy => !IsBusy;
+
+    [ObservableProperty]
+    private bool _hasError;
+
+    [ObservableProperty]
+    private string _errorMessage = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasStatus))]
+    private string _statusMessage = string.Empty;
+
+    public bool HasStatus => StatusMessage.Length > 0;
+
+    protected virtual bool RefreshMessagesOnLanguageChange => true;
+
+    protected void ClearMessages()
+    {
+        _errorSource = null;
+        _statusSource = null;
+        HasError = false;
+        ErrorMessage = string.Empty;
+        StatusMessage = string.Empty;
+    }
+
+    protected void ShowError(Exception exception)
+    {
+        _statusSource = null;
+        StatusMessage = string.Empty;
+        _errorSource = () => DisplayText.Error(exception);
+        HasError = true;
+        ErrorMessage = _errorSource();
+    }
+
+    protected void ShowErrorKey(string key, params object?[] arguments)
+    {
+        _statusSource = null;
+        StatusMessage = string.Empty;
+        _errorSource = () => Loc.Format(key, arguments);
+        HasError = true;
+        ErrorMessage = _errorSource();
+    }
+
+    protected void ShowStatusKey(string key, params object?[] arguments)
+    {
+        _errorSource = null;
+        HasError = false;
+        ErrorMessage = string.Empty;
+        _statusSource = () => Loc.Format(key, arguments);
+        StatusMessage = _statusSource();
+    }
+
+    protected async Task RunAsync(Func<Task> action, bool clearMessages = true)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        if (clearMessages)
+        {
+            ClearMessages();
+        }
+
+        IsBusy = true;
+        try
+        {
+            await action();
+        }
+        catch (Exception exception)
+        {
+            ShowError(exception);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    protected void RefreshTransientMessages()
+    {
+        if (!RefreshMessagesOnLanguageChange)
+        {
+            return;
+        }
+
+        if (_errorSource is not null)
+        {
+            ErrorMessage = _errorSource();
+        }
+
+        if (_statusSource is not null)
+        {
+            StatusMessage = _statusSource();
+        }
+    }
+
+    protected static PaymentMethodDto? FindDefaultCashPayment(IEnumerable<PaymentMethodDto> methods) =>
+        methods.FirstOrDefault(item => item.IsCashDrawer) ?? methods.FirstOrDefault();
+}
+
+public abstract partial class PageViewModel : OperationViewModel
+{
+    protected PageViewModel(ApiClient api)
+        : base(api)
+    {
+        LocalizationManager.Instance.LanguageChanged += HandleLanguageChanged;
+    }
+
+    public abstract string PageTitleKey { get; }
+
+    public string PageTitle => Loc.Get(PageTitleKey);
+
+    public event EventHandler? DataChanged;
+
+    public virtual Task LoadAsync() => Task.CompletedTask;
+
+    protected void NotifyDataChanged() => DataChanged?.Invoke(this, EventArgs.Empty);
+
+    protected virtual void OnLanguageChanged()
+    {
+    }
+
+    private void HandleLanguageChanged(object? sender, EventArgs e)
+    {
+        RefreshTransientMessages();
+        OnPropertyChanged(nameof(PageTitle));
+        OnLanguageChanged();
+    }
+}

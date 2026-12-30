@@ -1,0 +1,246 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:KiryanaPOS.Desktop.ViewModels"
+             xmlns:loc="using:KiryanaPOS.Desktop.Localization"
+             xmlns:views="using:KiryanaPOS.Desktop.Views"
+             x:Class="KiryanaPOS.Desktop.Views.ReportsView"
+             x:DataType="vm:ReportsViewModel">
+  <Grid RowDefinitions="Auto,*" RowSpacing="14">
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+      <loc:LocalizedText Key="Reports.Title" Classes="pageTitle" VerticalAlignment="Center" />
+      <Button Grid.Column="1" Classes="secondary" Command="{Binding RefreshCommand}" IsEnabled="{Binding IsNotBusy}">
+        <loc:LocalizedText Key="Common.Refresh" />
+      </Button>
+    </Grid>
+
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="14">
+        <views:AlertBanner />
+
+        <Border Classes="card">
+          <Grid ColumnDefinitions="1.2*,1.2*,*" ColumnSpacing="12">
+            <StackPanel Grid.Column="0" Spacing="4">
+              <loc:LocalizedText Key="Reports.From" Classes="label" />
+              <TextBox Text="{Binding FromDateText, Mode=TwoWay}" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="4">
+              <loc:LocalizedText Key="Reports.To" Classes="label" />
+              <TextBox Text="{Binding ToDateText, Mode=TwoWay}" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Spacing="4" VerticalAlignment="Bottom">
+              <loc:LocalizedText Key="Reports.DateHint" Classes="muted" />
+              <Button Classes="primary" Command="{Binding RunReportCommand}" IsEnabled="{Binding IsNotBusy}"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center">
+                <loc:LocalizedText Key="Reports.Run" />
+              </Button>
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <loc:LocalizedText Key="Reports.NoData" Classes="muted" IsVisible="{Binding !HasReport}" />
+
+        <StackPanel Spacing="14" IsVisible="{Binding HasReport}">
+          <Grid ColumnDefinitions="*,*,*,*,*" RowDefinitions="Auto,Auto">
+            <Border Grid.Row="0" Grid.Column="0" Classes="card kpi">
+              <StackPanel Spacing="4">
+                <loc:LocalizedText Key="Reports.TotalSales" Classes="kpiLabel" />
+                <TextBlock Text="{Binding TotalSales}" Classes="kpiValue" FontSize="18" />
+              </StackPanel>
+            </Border>
+            <Border Grid.Row="0" Grid.Column="1" Classes="card kpi">
+              <StackPanel Spacing="4">
+                <loc:LocalizedText Key="Reports.TotalReturns" Classes="kpiLabel" />
+                <TextBlock Text="{Binding TotalReturns}" Classes="kpiValue" FontSize="18" />
+              </StackPanel>
+            </Border>
+            <Border Grid.Row="0" Grid.Column="2" Classes="card kpi">
+              <StackPanel Spacing="4">
+                <loc:LocalizedText Key="Reports.NetRevenue" Classes="kpiLabel" />
+                <TextBlock Text="{Binding NetRevenue}" Classes="kpiValue" FontSize="18" />
+              </StackPanel>
+            </Border>
+            <Border Grid.Row="0" Grid.Column="3" Classes="card kpi">
+              <StackPanel Spacing="4">
+                <loc:LocalizedText Key="Reports.TotalCogs" Classes="kpiLabel" />
+                <TextBlock Text="{Binding TotalCogs}" Classes="kpiValue" FontSize="18" />
+              </StackPanel>
+            </Border>
+            <Border Grid.Row="0" Grid.Column="4" Classes="card kpi">
+              <StackPanel Spacing="4">
+                <loc:LocalizedText Key="Reports.GrossProfit" Classes="kpiLabel" />
+                <TextBlock Text="{Binding GrossProfit}" Classes="kpiValue" FontSize="18" />
+              </StackPanel>
+            </Border>
+            <Border Grid.Row="1" Grid.Column="0" Classes="card kpi">
+              <StackPanel Spacing="4">
+                <loc:LocalizedText Key="Reports.TotalExpenses" Classes="kpiLabel" />
+                <TextBlock Text="{Binding TotalExpenses}" Classes="kpiValue" FontSize="18" />
+              </StackPanel>
+            </Border>
+            <Border Grid.Row="1" Grid.Column="1" Classes="card kpi">
+              <StackPanel Spacing="4">
+                <loc:LocalizedText Key="Reports.NetProfit" Classes="kpiLabel" />
+                <TextBlock Text="{Binding NetProfit}" Classes="kpiValue" FontSize="18" />
+              </StackPanel>
+            </Border>
+            <Border Grid.Row="1" Grid.Column="2" Classes="card kpi">
+              <StackPanel Spacing="4">
+                <loc:LocalizedText Key="Reports.InventoryValue" Classes="kpiLabel" />
+                <TextBlock Text="{Binding InventoryValue}" Classes="kpiValue" FontSize="18" />
+              </StackPanel>
+            </Border>
+            <Border Grid.Row="1" Grid.Column="3" Classes="card kpi">
+              <StackPanel Spacing="4">
+                <loc:LocalizedText Key="Reports.Receivables" Classes="kpiLabel" />
+                <TextBlock Text="{Binding Receivables}" Classes="kpiValue" FontSize="18" />
+              </StackPanel>
+            </Border>
+            <Border Grid.Row="1" Grid.Column="4" Classes="card kpi">
+              <StackPanel Spacing="4">
+                <loc:LocalizedText Key="Reports.Payables" Classes="kpiLabel" />
+                <TextBlock Text="{Binding Payables}" Classes="kpiValue" FontSize="18" />
+              </StackPanel>
+            </Border>
+          </Grid>
+
+          <Border Classes="card">
+            <StackPanel Spacing="10">
+              <loc:LocalizedText Key="Reports.DailySales" Classes="sectionTitle" />
+              <loc:LocalizedText Key="Reports.EmptyList" Classes="muted" IsVisible="{Binding HasNoDailySales}" />
+              <Grid ColumnDefinitions="1.1*,1*,1*,1*,1*" ColumnSpacing="8" Margin="4,0">
+                <loc:LocalizedText Grid.Column="0" Key="Common.Date" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="1" Key="Reports.TotalSales" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="2" Key="Reports.TotalReturns" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="3" Key="Reports.NetRevenue" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="4" Key="Reports.GrossProfit" Classes="colHeader" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding DailySales}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:DailySalesRow">
+                    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="4,7">
+                      <Grid ColumnDefinitions="1.1*,1*,1*,1*,1*" ColumnSpacing="8">
+                        <TextBlock Grid.Column="0" Text="{Binding Date}" FontSize="12.5" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="1" Text="{Binding SalesText}" FontSize="12.5" />
+                        <TextBlock Grid.Column="2" Text="{Binding ReturnsText}" FontSize="12.5" />
+                        <TextBlock Grid.Column="3" Text="{Binding NetRevenueText}" FontSize="12.5" />
+                        <TextBlock Grid.Column="4" Text="{Binding GrossProfitText}" FontSize="12.5" FontWeight="SemiBold" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+            <Border Grid.Column="0" Classes="card">
+              <StackPanel Spacing="10">
+                <loc:LocalizedText Key="Reports.PaymentMethods" Classes="sectionTitle" />
+                <Grid ColumnDefinitions="1.4*,1*,1*,1*" ColumnSpacing="8" Margin="4,0">
+                  <loc:LocalizedText Grid.Column="0" Key="Reports.Method" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="1" Key="Reports.MoneyIn" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="2" Key="Reports.MoneyOut" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="3" Key="Reports.Net" Classes="colHeader" />
+                </Grid>
+                <ItemsControl ItemsSource="{Binding PaymentMethods}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:PaymentMethodRow">
+                      <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="4,7">
+                        <Grid ColumnDefinitions="1.4*,1*,1*,1*" ColumnSpacing="8">
+                          <TextBlock Grid.Column="0" Text="{Binding MethodName}" FontSize="12.5" FontWeight="SemiBold" />
+                          <TextBlock Grid.Column="1" Text="{Binding MoneyInText}" FontSize="12.5" />
+                          <TextBlock Grid.Column="2" Text="{Binding MoneyOutText}" FontSize="12.5" />
+                          <TextBlock Grid.Column="3" Text="{Binding NetText}" FontSize="12.5" FontWeight="SemiBold" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+
+            <Border Grid.Column="1" Classes="card">
+              <StackPanel Spacing="10">
+                <loc:LocalizedText Key="Reports.TopProducts" Classes="sectionTitle" />
+                <Grid ColumnDefinitions="2*,1*,1*" ColumnSpacing="8" Margin="4,0">
+                  <loc:LocalizedText Grid.Column="0" Key="Purchases.LineProduct" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="1" Key="Common.Quantity" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="2" Key="Reports.NetRevenue" Classes="colHeader" />
+                </Grid>
+                <ItemsControl ItemsSource="{Binding TopProducts}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:TopProductRow">
+                      <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="4,7">
+                        <Grid ColumnDefinitions="2*,1*,1*" ColumnSpacing="8">
+                          <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Grid.Column="1" Text="{Binding QuantityText}" FontSize="12.5" />
+                          <TextBlock Grid.Column="2" Text="{Binding RevenueText}" FontSize="12.5" FontWeight="SemiBold" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+          </Grid>
+
+          <Grid ColumnDefinitions="1.4*,1*" ColumnSpacing="14">
+            <Border Grid.Column="0" Classes="card">
+              <StackPanel Spacing="10">
+                <loc:LocalizedText Key="Reports.TrialBalance" Classes="sectionTitle" />
+                <Grid ColumnDefinitions="0.7*,1.5*,0.9*,1*,1*" ColumnSpacing="8" Margin="4,0">
+                  <loc:LocalizedText Grid.Column="0" Key="Parties.Code" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="1" Key="Reports.Account" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="2" Key="Reports.Type" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="3" Key="Reports.Debit" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="4" Key="Reports.Credit" Classes="colHeader" />
+                </Grid>
+                <ItemsControl ItemsSource="{Binding TrialBalance}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:TrialBalanceRow">
+                      <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="4,7">
+                        <Grid ColumnDefinitions="0.7*,1.5*,0.9*,1*,1*" ColumnSpacing="8">
+                          <TextBlock Grid.Column="0" Text="{Binding Code}" FontSize="12.5" />
+                          <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Grid.Column="2" Text="{Binding AccountTypeText}" FontSize="12.5" />
+                          <TextBlock Grid.Column="3" Text="{Binding DebitText}" FontSize="12.5" />
+                          <TextBlock Grid.Column="4" Text="{Binding CreditText}" FontSize="12.5" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+
+            <Border Grid.Column="1" Classes="card">
+              <StackPanel Spacing="10">
+                <loc:LocalizedText Key="Reports.PartyBalances" Classes="sectionTitle" />
+                <Grid ColumnDefinitions="0.8*,1.4*,1*,1*" ColumnSpacing="8" Margin="4,0">
+                  <loc:LocalizedText Grid.Column="0" Key="Reports.Type" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="1" Key="Reports.Party" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="2" Key="Parties.Phone" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="3" Key="Reports.Balance" Classes="colHeader" />
+                </Grid>
+                <ItemsControl ItemsSource="{Binding PartyBalances}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:PartyBalanceRow">
+                      <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="4,7">
+                        <Grid ColumnDefinitions="0.8*,1.4*,1*,1*" ColumnSpacing="8">
+                          <TextBlock Grid.Column="0" Text="{Binding PartyTypeText}" FontSize="12.5" />
+                          <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Grid.Column="2" Text="{Binding Phone}" FontSize="12.5" />
+                          <TextBlock Grid.Column="3" Text="{Binding BalanceText}" FontSize="12.5" FontWeight="SemiBold" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+          </Grid>
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

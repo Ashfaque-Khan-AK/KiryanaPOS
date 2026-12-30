@@ -1,4 +1,6 @@
+using KiryanaPOS.Application.Abstractions;
 using KiryanaPOS.Infrastructure.Persistence;
+using KiryanaPOS.Infrastructure.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -25,34 +27,29 @@ public static class DependencyInjection
         services.AddScoped<INumberSequenceAllocator, NumberSequenceAllocator>();
         services.AddScoped<DatabaseInitializer>();
 
+        services.AddScoped<IStoreSetupService, StoreSetupSeeder>();
+        services.AddScoped<ICatalogService, CatalogService>();
+        services.AddScoped<IPartyService, PartyService>();
+        services.AddScoped<ISalesService, SalesService>();
+        services.AddScoped<IPurchasingService, PurchasingService>();
+        services.AddScoped<ICashService, CashService>();
+        services.AddScoped<IReportService, ReportService>();
+
         return services;
     }
 
     /// <summary>
-    /// Resolves relative SQLite paths against the content root (never the current working
-    /// directory), enforces foreign keys, and creates the data directory if necessary.
+    /// Resolves relative SQLite paths against the API content root so database files never
+    /// depend on the process working directory.
     /// </summary>
-    public static string BuildSqliteConnectionString(string connectionString, string contentRootPath)
+    public static string BuildSqliteConnectionString(string configuredConnectionString, string basePath)
     {
-        var builder = new SqliteConnectionStringBuilder(connectionString);
-        if (!string.IsNullOrWhiteSpace(builder.DataSource) && builder.DataSource != ":memory:")
+        var builder = new SqliteConnectionStringBuilder(configuredConnectionString);
+        if (!string.IsNullOrWhiteSpace(builder.DataSource)
+            && !builder.DataSource.Equals(":memory:", StringComparison.OrdinalIgnoreCase)
+            && !Path.IsPathRooted(builder.DataSource))
         {
-            if (!Path.IsPathRooted(builder.DataSource))
-            {
-                builder.DataSource = Path.GetFullPath(Path.Combine(contentRootPath, builder.DataSource));
-            }
-
-            var directory = Path.GetDirectoryName(builder.DataSource);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-        }
-
-        builder.ForeignKeys = true;
-        if (builder.DefaultTimeout <= 0)
-        {
-            builder.DefaultTimeout = 15;
+            builder.DataSource = Path.GetFullPath(Path.Combine(basePath, builder.DataSource));
         }
 
         return builder.ToString();

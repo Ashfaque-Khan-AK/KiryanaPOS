@@ -1,0 +1,290 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:KiryanaPOS.Desktop.ViewModels"
+             xmlns:loc="using:KiryanaPOS.Desktop.Localization"
+             xmlns:views="using:KiryanaPOS.Desktop.Views"
+             x:Class="KiryanaPOS.Desktop.Views.SalesView"
+             x:DataType="vm:SalesViewModel">
+  <Grid RowDefinitions="Auto,*" RowSpacing="14">
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+      <loc:LocalizedText Key="Sales.Title" Classes="pageTitle" VerticalAlignment="Center" />
+      <Button Grid.Column="1" Classes="secondary" Command="{Binding RefreshCommand}" IsEnabled="{Binding IsNotBusy}">
+        <loc:LocalizedText Key="Common.Refresh" />
+      </Button>
+    </Grid>
+
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="14">
+        <views:AlertBanner />
+
+        <Grid ColumnDefinitions="1.05*,1*" ColumnSpacing="14">
+          <Border Grid.Column="0" Classes="card" VerticalAlignment="Top">
+            <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="10">
+              <loc:LocalizedText Grid.Row="0" Key="Sales.HistoryTitle" Classes="sectionTitle" />
+              <StackPanel Grid.Row="1" Spacing="4">
+                <loc:LocalizedText Key="Sales.SearchPlaceholder" Classes="muted" />
+                <TextBox Text="{Binding SearchText, Mode=TwoWay}" />
+              </StackPanel>
+              <Grid Grid.Row="2" ColumnDefinitions="1.25*,1.2*,1.4*,1*,1*,0.9*" ColumnSpacing="6" Margin="8,2,8,0">
+                <loc:LocalizedText Grid.Column="0" Key="Sales.Document" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="1" Key="Common.Date" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="2" Key="Sales.Customer" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="3" Key="Common.Total" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="4" Key="Sales.Credit" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="5" Key="Common.Status" Classes="colHeader" />
+              </Grid>
+              <Grid Grid.Row="3" RowDefinitions="Auto,Auto">
+                <loc:LocalizedText Grid.Row="0" Key="Sales.Empty" Classes="muted" Margin="8,10" IsVisible="{Binding HasNoSales}" />
+                <ListBox Grid.Row="1" Classes="plain" MaxHeight="520"
+                         ItemsSource="{Binding Sales}"
+                         SelectedItem="{Binding SelectedSaleRow, Mode=TwoWay}">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SaleRow">
+                      <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="8,7">
+                        <Grid ColumnDefinitions="1.25*,1.2*,1.4*,1*,1*,0.9*" ColumnSpacing="6">
+                          <TextBlock Grid.Column="0" Text="{Binding DocumentNumber}" FontWeight="SemiBold" FontSize="12" />
+                          <TextBlock Grid.Column="1" Text="{Binding DateText}" FontSize="12" />
+                          <TextBlock Grid.Column="2" Text="{Binding CustomerText}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Grid.Column="3" Text="{Binding TotalText}" FontSize="12" />
+                          <TextBlock Grid.Column="4" Text="{Binding CreditText}" FontSize="12" />
+                          <TextBlock Grid.Column="5" Text="{Binding StatusText}" FontSize="12" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </Grid>
+            </Grid>
+          </Border>
+
+          <StackPanel Grid.Column="1" Spacing="14">
+            <Border Classes="card" IsVisible="{Binding HasLastReturn}">
+              <StackPanel Spacing="8">
+                <loc:LocalizedText Key="Sales.LastReturn" Classes="sectionTitle" />
+                <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="4">
+                  <loc:LocalizedText Grid.Row="0" Grid.Column="0" Key="Sales.ReturnDocument" Classes="muted" />
+                  <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding LastReturnDocument}" FontWeight="SemiBold" />
+                  <loc:LocalizedText Grid.Row="1" Grid.Column="0" Key="Sales.OriginalSale" Classes="muted" />
+                  <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding LastReturnOriginal}" />
+                  <loc:LocalizedText Grid.Row="2" Grid.Column="0" Key="Sales.Customer" Classes="muted" />
+                  <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding LastReturnCustomer}" />
+                  <loc:LocalizedText Grid.Row="3" Grid.Column="0" Key="Sales.ReturnTotal" Classes="muted" />
+                  <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding LastReturnTotal}" FontWeight="SemiBold" />
+                </Grid>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                  <StackPanel Grid.Column="0" Spacing="2">
+                    <loc:LocalizedText Key="Sales.Refunded" Classes="muted" />
+                    <TextBlock Text="{Binding LastReturnRefunded}" FontWeight="SemiBold" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="2">
+                    <loc:LocalizedText Key="Sales.CreditIssued" Classes="muted" />
+                    <TextBlock Text="{Binding LastReturnCredit}" FontWeight="SemiBold" />
+                  </StackPanel>
+                </Grid>
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <loc:LocalizedText Key="Sales.InventoryRestored" Classes="muted" />
+                  <TextBlock Text="{Binding LastReturnRestored}" Classes="muted" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <loc:LocalizedText Key="Sales.SelectHint" Classes="muted" TextWrapping="Wrap" IsVisible="{Binding !HasSaleDetail}" />
+
+                <StackPanel Spacing="10" IsVisible="{Binding HasSaleDetail}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <loc:LocalizedText Key="Sales.Detail" Classes="sectionTitle" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="{Binding DetailDocument}" FontWeight="Bold"
+                                 Foreground="{DynamicResource BrandDarkBrush}" VerticalAlignment="Center" />
+                      <Border Classes="soft" Padding="8,2">
+                        <TextBlock Text="{Binding DetailStatus}" FontSize="12" FontWeight="SemiBold" />
+                      </Border>
+                    </StackPanel>
+                  </Grid>
+
+                  <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="6" ColumnSpacing="12">
+                    <StackPanel Grid.Row="0" Grid.Column="0" Spacing="1">
+                      <loc:LocalizedText Key="Sales.Date" Classes="label" />
+                      <TextBlock Text="{Binding DetailDate}" FontSize="12.5" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="0" Grid.Column="1" Spacing="1">
+                      <loc:LocalizedText Key="Sales.Customer" Classes="label" />
+                      <TextBlock Text="{Binding DetailCustomer}" FontSize="12.5" FontWeight="SemiBold" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Grid.Column="0" Spacing="1">
+                      <loc:LocalizedText Key="Sales.SoldBy" Classes="label" />
+                      <TextBlock Text="{Binding DetailSoldBy}" FontSize="12.5" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Grid.Column="1" Spacing="1">
+                      <loc:LocalizedText Key="Sales.Notes" Classes="label" />
+                      <TextBlock Text="{Binding DetailNotes}" FontSize="12.5" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Grid>
+
+                  <Border Classes="soft">
+                    <Grid ColumnDefinitions="*,*,*,*" RowDefinitions="Auto,Auto" RowSpacing="6" ColumnSpacing="10">
+                      <StackPanel Grid.Row="0" Grid.Column="0" Spacing="1">
+                        <loc:LocalizedText Key="Sales.Subtotal" Classes="muted" />
+                        <TextBlock Text="{Binding DetailSubtotal}" FontSize="12.5" />
+                      </StackPanel>
+                      <StackPanel Grid.Row="0" Grid.Column="1" Spacing="1">
+                        <loc:LocalizedText Key="Sales.LineDiscount" Classes="muted" />
+                        <TextBlock Text="{Binding DetailLineDiscount}" FontSize="12.5" />
+                      </StackPanel>
+                      <StackPanel Grid.Row="0" Grid.Column="2" Spacing="1">
+                        <loc:LocalizedText Key="Sales.InvoiceDiscount" Classes="muted" />
+                        <TextBlock Text="{Binding DetailInvoiceDiscount}" FontSize="12.5" />
+                      </StackPanel>
+                      <StackPanel Grid.Row="0" Grid.Column="3" Spacing="1">
+                        <loc:LocalizedText Key="Sales.Tax" Classes="muted" />
+                        <TextBlock Text="{Binding DetailTax}" FontSize="12.5" />
+                      </StackPanel>
+                      <StackPanel Grid.Row="1" Grid.Column="0" Spacing="1">
+                        <loc:LocalizedText Key="Sales.GrandTotal" Classes="muted" />
+                        <TextBlock Text="{Binding DetailGrandTotal}" FontWeight="Bold" Foreground="{DynamicResource BrandDarkBrush}" />
+                      </StackPanel>
+                      <StackPanel Grid.Row="1" Grid.Column="1" Spacing="1">
+                        <loc:LocalizedText Key="Sales.Paid" Classes="muted" />
+                        <TextBlock Text="{Binding DetailPaid}" FontSize="12.5" />
+                      </StackPanel>
+                      <StackPanel Grid.Row="1" Grid.Column="2" Spacing="1">
+                        <loc:LocalizedText Key="Sales.AdvanceApplied" Classes="muted" />
+                        <TextBlock Text="{Binding DetailAdvanceApplied}" FontSize="12.5" />
+                      </StackPanel>
+                      <StackPanel Grid.Row="1" Grid.Column="3" Spacing="1">
+                        <loc:LocalizedText Key="Sales.Credit" Classes="muted" />
+                        <TextBlock Text="{Binding DetailCredit}" FontSize="12.5" FontWeight="SemiBold" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+
+                  <loc:LocalizedText Key="Sales.Items" Classes="label" />
+                  <Grid ColumnDefinitions="1.7*,0.9*,0.9*,0.9*,0.85*,0.9*" ColumnSpacing="4" Margin="2,0">
+                    <loc:LocalizedText Grid.Column="0" Key="Purchases.LineProduct" Classes="colHeader" />
+                    <loc:LocalizedText Grid.Column="1" Key="Common.Quantity" Classes="colHeader" />
+                    <loc:LocalizedText Grid.Column="2" Key="Common.Price" Classes="colHeader" />
+                    <loc:LocalizedText Grid.Column="3" Key="Common.Total" Classes="colHeader" />
+                    <loc:LocalizedText Grid.Column="4" Key="Sales.Returned" Classes="colHeader" />
+                    <loc:LocalizedText Grid.Column="5" Key="Sales.Returnable" Classes="colHeader" />
+                  </Grid>
+                  <ItemsControl ItemsSource="{Binding DetailItems}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SaleDetailItemRow">
+                        <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="2,6">
+                          <Grid ColumnDefinitions="1.7*,0.9*,0.9*,0.9*,0.85*,0.9*" ColumnSpacing="4">
+                            <StackPanel Grid.Column="0" Spacing="1">
+                              <TextBlock Text="{Binding ProductName}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Text="{Binding DetailsText}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Text="{Binding QuantityText}" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Text="{Binding UnitPriceText}" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="3" Text="{Binding TotalText}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="4" Text="{Binding ReturnedText}" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="5" Text="{Binding ReturnableText}" FontSize="12" VerticalAlignment="Center" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+
+                  <loc:LocalizedText Key="Sales.Payments" Classes="label" Margin="0,4,0,0" />
+                  <loc:LocalizedText Key="Sales.NoPayments" Classes="muted" IsVisible="{Binding HasNoPayments}" />
+                  <Grid ColumnDefinitions="1.2*,1*,0.9*,0.9*,1.2*,1.2*" ColumnSpacing="4" Margin="2,0"
+                        IsVisible="{Binding HasPayments}">
+                    <loc:LocalizedText Grid.Column="0" Key="Sales.Document" Classes="colHeader" />
+                    <loc:LocalizedText Grid.Column="1" Key="Sales.Method" Classes="colHeader" />
+                    <loc:LocalizedText Grid.Column="2" Key="Sales.Amount" Classes="colHeader" />
+                    <loc:LocalizedText Grid.Column="3" Key="Sales.Tendered" Classes="colHeader" />
+                    <loc:LocalizedText Grid.Column="4" Key="Sales.Reference" Classes="colHeader" />
+                    <loc:LocalizedText Grid.Column="5" Key="Sales.Time" Classes="colHeader" />
+                  </Grid>
+                  <ItemsControl ItemsSource="{Binding DetailPayments}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SalePaymentRow">
+                        <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="2,6">
+                          <Grid ColumnDefinitions="1.2*,1*,0.9*,0.9*,1.2*,1.2*" ColumnSpacing="4">
+                            <TextBlock Grid.Column="0" Text="{Binding DocumentNumber}" FontSize="12" FontWeight="SemiBold" />
+                            <TextBlock Grid.Column="1" Text="{Binding MethodName}" FontSize="12" />
+                            <TextBlock Grid.Column="2" Text="{Binding AmountText}" FontSize="12" FontWeight="SemiBold" />
+                            <TextBlock Grid.Column="3" Text="{Binding TenderedText}" FontSize="12" />
+                            <TextBlock Grid.Column="4" Text="{Binding ReferenceText}" FontSize="12" />
+                            <TextBlock Grid.Column="5" Text="{Binding TimeText}" FontSize="12" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+
+                  <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0" IsVisible="{Binding CanReturn}">
+                    <StackPanel Spacing="10">
+                      <loc:LocalizedText Key="Sales.ReturnTitle" Classes="sectionTitle" />
+                      <Grid ColumnDefinitions="1.7*,0.8*,0.8*,Auto" ColumnSpacing="8">
+                        <loc:LocalizedText Grid.Column="0" Key="Purchases.LineProduct" Classes="colHeader" />
+                        <loc:LocalizedText Grid.Column="1" Key="Sales.ReturnQty" Classes="colHeader" />
+                        <loc:LocalizedText Grid.Column="2" Key="Sales.Restock" Classes="colHeader" />
+                      </Grid>
+                      <ItemsControl ItemsSource="{Binding ReturnLines}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:ReturnLineDraft">
+                            <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,7">
+                              <Grid ColumnDefinitions="1.7*,0.8*,0.8*,Auto" ColumnSpacing="8">
+                                <StackPanel Grid.Column="0" Spacing="1">
+                                  <TextBlock Text="{Binding ProductName}" FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                                  <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <loc:LocalizedText Key="Sales.Returnable" Classes="muted" />
+                                    <TextBlock Text="{Binding ReturnableText}" Classes="muted" />
+                                    <TextBlock Text="·" Classes="muted" />
+                                    <loc:LocalizedText Key="Sales.Returned" Classes="muted" />
+                                    <TextBlock Text="{Binding ReturnedText}" Classes="muted" />
+                                  </StackPanel>
+                                </StackPanel>
+                                <TextBox Grid.Column="1" Text="{Binding QuantityText, Mode=TwoWay}" />
+                                <CheckBox Grid.Column="2" IsChecked="{Binding Restock, Mode=TwoWay}" VerticalAlignment="Center" />
+                              </Grid>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+
+                      <Grid ColumnDefinitions="*,*" ColumnSpacing="10" RowDefinitions="Auto,Auto" RowSpacing="8">
+                        <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4">
+                          <loc:LocalizedText Key="Sales.RefundMethod" Classes="label" />
+                          <ComboBox ItemsSource="{Binding RefundOptions}" SelectedItem="{Binding SelectedRefundOption, Mode=TwoWay}"
+                                    HorizontalAlignment="Stretch">
+                            <ComboBox.ItemTemplate>
+                              <DataTemplate x:DataType="vm:RefundOption">
+                                <TextBlock Text="{Binding Name}" />
+                              </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                          </ComboBox>
+                        </StackPanel>
+                        <StackPanel Grid.Row="0" Grid.Column="1" Spacing="4">
+                          <loc:LocalizedText Key="Sales.RefundReference" Classes="label" />
+                          <TextBox Text="{Binding RefundReference, Mode=TwoWay}" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="0" Spacing="4">
+                          <loc:LocalizedText Key="Sales.Reason" Classes="label" />
+                          <TextBox Text="{Binding ReturnReason, Mode=TwoWay}" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                          <loc:LocalizedText Key="Sales.ReturnNotes" Classes="label" />
+                          <TextBox Text="{Binding ReturnNotes, Mode=TwoWay}" />
+                        </StackPanel>
+                      </Grid>
+                      <Button Classes="primary" Command="{Binding SubmitReturnCommand}" IsEnabled="{Binding IsNotBusy}"
+                              HorizontalAlignment="Left">
+                        <loc:LocalizedText Key="Sales.SubmitReturn" />
+                      </Button>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </Grid>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

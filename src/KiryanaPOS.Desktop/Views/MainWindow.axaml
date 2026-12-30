@@ -5,72 +5,110 @@
         x:Class="KiryanaPOS.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="{Binding AppTitle}"
-        Width="960"
-        Height="640"
-        MinWidth="720"
-        MinHeight="500"
+        Width="1200"
+        Height="740"
+        MinWidth="1000"
+        MinHeight="620"
         FlowDirection="{Binding FlowDirection}"
         WindowStartupLocation="CenterScreen"
-        Background="{DynamicResource ApplicationPageBackgroundThemeBrush}">
-  <Grid RowDefinitions="Auto,*" Margin="32">
-    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,24">
-      <StackPanel Spacing="4">
-        <TextBlock Text="{Binding AppTitle}"
-                   FontSize="28"
-                   FontWeight="SemiBold" />
-        <TextBlock Text="{Binding LocalOnlyNote}"
-                   FontSize="13"
-                   Opacity="0.7" />
-      </StackPanel>
+        WindowState="Maximized">
+  <Grid ColumnDefinitions="240,*">
+    <Border Grid.Column="0"
+            Background="{DynamicResource SurfaceBrush}"
+            BorderBrush="{DynamicResource BorderBrush}"
+            BorderThickness="0,0,1,0">
+      <Grid RowDefinitions="Auto,*,Auto" Margin="14,18,14,14">
+        <StackPanel Grid.Row="0" Spacing="10">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Border Width="38" Height="38" CornerRadius="10" Background="{DynamicResource BrandBrush}">
+              <TextBlock Text="K" Foreground="White" FontSize="20" FontWeight="Bold"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="{Binding AppTitle}" FontSize="18" FontWeight="Bold" />
+              <TextBlock Text="{Binding StoreName}" Classes="muted" TextTrimming="CharacterEllipsis" MaxWidth="150" />
+            </StackPanel>
+          </StackPanel>
+        </StackPanel>
 
-      <StackPanel Grid.Column="1"
-                  Orientation="Horizontal"
-                  Spacing="8"
-                  VerticalAlignment="Center">
-        <TextBlock Text="{Binding LanguageLabel}"
-                   VerticalAlignment="Center" />
-        <ComboBox ItemsSource="{Binding Languages}"
-                  SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}"
-                  MinWidth="160">
-          <ComboBox.ItemTemplate>
-            <DataTemplate x:DataType="loc:LanguageOption">
-              <TextBlock Text="{Binding NativeName}" />
+        <ListBox Grid.Row="1"
+                 Classes="plain"
+                 Margin="0,18,0,0"
+                 ItemsSource="{Binding NavigationItems}"
+                 SelectedItem="{Binding SelectedNavigationItem, Mode=TwoWay}">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem">
+              <Setter Property="Margin" Value="0,1" />
+              <Setter Property="Padding" Value="10,9" />
+              <Setter Property="CornerRadius" Value="8" />
+            </Style>
+          </ListBox.Styles>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:NavigationItem">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <TextBlock Text="{Binding Glyph}" FontSize="15" Width="22" TextAlignment="Center" />
+                <loc:LocalizedText Key="{Binding Key}" FontSize="13.5" TextWrapping="Wrap" VerticalAlignment="Center" />
+              </StackPanel>
             </DataTemplate>
-          </ComboBox.ItemTemplate>
-        </ComboBox>
-      </StackPanel>
-    </Grid>
+          </ListBox.ItemTemplate>
+        </ListBox>
 
-    <Border Grid.Row="1"
-            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-            BorderThickness="1"
-            CornerRadius="12"
-            Padding="32">
-      <StackPanel Spacing="16"
-                  MaxWidth="680"
-                  HorizontalAlignment="Center"
-                  VerticalAlignment="Center">
-        <Border Background="{DynamicResource AccentFillColorDefaultBrush}"
-                CornerRadius="16"
-                Padding="12,4"
-                HorizontalAlignment="Left">
-          <TextBlock Text="{Binding MilestoneBadge}"
-                     Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
-                     FontSize="12"
-                     FontWeight="SemiBold" />
+        <Border Grid.Row="2" Classes="soft" Margin="0,12,0,0">
+          <TextBlock Text="{Binding OfflineLabel}" Classes="muted" TextWrapping="Wrap" />
+        </Border>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Column="1" RowDefinitions="Auto,*">
+      <Border Grid.Row="0"
+              Background="{DynamicResource SurfaceBrush}"
+              BorderBrush="{DynamicResource BorderBrush}"
+              BorderThickness="0,0,0,1"
+              Padding="22,12">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Orientation="Horizontal" Spacing="20" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <TextBlock Text="{Binding BusinessDateText}" FontSize="13" FontWeight="SemiBold" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <TextBlock Text="{Binding CashLabel}" Classes="muted" VerticalAlignment="Center" />
+              <Border Classes="soft" Padding="8,3">
+                <TextBlock Text="{Binding CashStatusText}" FontSize="12" FontWeight="SemiBold"
+                           Foreground="{DynamicResource BrandDarkBrush}" />
+              </Border>
+            </StackPanel>
+          </StackPanel>
+
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <TextBlock Text="{Binding LanguageLabel}" Classes="muted" VerticalAlignment="Center" />
+            <ComboBox ItemsSource="{Binding Languages}"
+                      SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}"
+                      MinWidth="140">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="loc:LanguageOption">
+                  <TextBlock Text="{Binding NativeName}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <Grid Grid.Row="1" RowDefinitions="Auto,*">
+        <Border Grid.Row="0" Classes="alertError" Margin="22,14,22,0" IsVisible="{Binding HasConnectionError}">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Spacing="2">
+              <TextBlock Text="{Binding ConnectionErrorTitle}" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" />
+              <TextBlock Text="{Binding ConnectionError}" TextWrapping="Wrap" Foreground="{DynamicResource DangerBrush}" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="secondary" Content="{Binding RetryLabel}"
+                    Command="{Binding RetryCommand}" VerticalAlignment="Center" />
+          </Grid>
         </Border>
 
-        <TextBlock Text="{Binding WelcomeTitle}"
-                   FontSize="30"
-                   FontWeight="Bold"
-                   TextWrapping="Wrap" />
-        <TextBlock Text="{Binding WelcomeBody}"
-                   FontSize="16"
-                   LineHeight="26"
-                   TextWrapping="Wrap"
-                   Opacity="0.85" />
-      </StackPanel>
-    </Border>
+        <ContentControl Grid.Row="1" Content="{Binding CurrentPage}" Margin="22,16,22,18"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+      </Grid>
+    </Grid>
   </Grid>
 </Window>

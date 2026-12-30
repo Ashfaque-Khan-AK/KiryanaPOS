@@ -1,7 +1,9 @@
+using System.Text.Json;
+using KiryanaPOS.Api;
+using KiryanaPOS.Application.Common;
 using KiryanaPOS.Contracts.Health;
 using KiryanaPOS.Infrastructure;
 using KiryanaPOS.Infrastructure.Persistence;
-using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
 
@@ -26,18 +28,17 @@ builder.Host.UseSerilog((context, services, loggerConfiguration) =>
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.ContentRootPath);
 builder.Services.AddProblemDetails();
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new()
+    {
+        Title = "KiryanaPOS API",
+        Version = "v1",
+        Description = "Offline-first Kiryana POS and accounting API. The host process is the only component that accesses SQLite."
+    });
+});
 
 var app = builder.Build();
-
-app.UseExceptionHandler();
-app.UseStatusCodePages();
-
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger();
-    app.UseSwaggerUI();
-}
 
 if (builder.Configuration.GetValue("Database:ApplyMigrationsOnStartup", true))
 {
@@ -46,43 +47,61 @@ if (builder.Configuration.GetValue("Database:ApplyMigrationsOnStartup", true))
     await initializer.InitializeAsync();
 }
 
-var health = app.MapGroup("/api/health").WithTags("Health");
-
-health.MapGet("/live", () =>
-{
-    var payload = new HealthResponse("Healthy", "KiryanaPOS.Api", DateTimeOffset.UtcNow);
-    return TypedResults.Ok(payload);
-})
-.WithName("GetLiveness");
-
-health.MapGet("/ready", async Task<Results<Ok<HealthResponse>, ProblemHttpResult>> (
-    KiryanaDbContext dbContext,
-    CancellationToken cancellationToken) =>
+app.Use(async (context, next) =>
 {
     try
     {
-        var canConnect = await dbContext.Database.CanConnectAsync(cancellationToken);
-        var pending = await dbContext.Database.GetPendingMigrationsAsync(cancellationToken);
-        if (canConnect && !pending.Any())
-        {
-            return TypedResults.Ok(new HealthResponse("Healthy", "KiryanaPOS.Api", DateTimeOffset.UtcNow));
-        }
+        await next();
     }
-    catch (Exception ex) when (ex is not OperationCanceledException)
+    catch (AppException exception)
     {
-        Log.Warning(ex, "Readiness check failed while contacting the local database");
+        await ProblemWriter.WriteAsync(context, exception.StatusCode, exception.Code, exception.Message);
     }
+    catch (BadHttpRequestException exception)
+    {
+        app.Logger.LogWarning(exception, "Invalid HTTP request for {Path}", context.Request.Path);
+        await ProblemWriter.WriteAsync(context, exception.StatusCode, "invalid_request", "The request body or parameters could not be read.");
+    }
+    catch (JsonException exception)
+    {
+        app.Logger.LogWarning(exception, "Invalid JSON for {Path}", context.Request.Path);
+        await ProblemWriter.WriteAsync(context, 400, "invalid_json", "The request body contains invalid JSON.");
+    }
+    catch (DbUpdateConcurrencyException exception)
+    {
+        app.Logger.LogWarning(exception, "Concurrency conflict for {Path}", context.Request.Path);
+        await ProblemWriter.WriteAsync(context, 409, "concurrency_conflict", "The record was changed by another operation. Reload and try again.");
+    }
+    catch (Exception exception)
+    {
+        app.Logger.LogError(exception, "Unhandled error for {Method} {Path}", context.Request.Method, context.Request.Path);
+        await ProblemWriter.WriteAsync(context, 500, "server_error", "An unexpected server error occurred. Check the API log for details.");
+    }
+});
 
-    return TypedResults.Problem(
-        title: "Service unavailable",
-        detail: "The local database is not reachable or has pending migrations.",
-        statusCode: StatusCodes.Status503ServiceUnavailable);
-})
-.WithName("GetReadiness");
+app.UseStatusCodePages();
+
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 
 app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
+app.MapGet("/api/health/live", () => Results.Ok(new HealthResponse("Healthy", "live", DateTimeOffset.UtcNow)))
+    .WithTags("Health")
+    .WithName("GetLiveness");
+app.MapGet("/api/health/ready", async (KiryanaDbContext db, CancellationToken cancellationToken) =>
+    {
+        var canConnect = await db.Database.CanConnectAsync(cancellationToken);
+        var response = new HealthResponse(canConnect ? "Healthy" : "Unhealthy", "ready", DateTimeOffset.UtcNow);
+        return canConnect ? Results.Ok(response) : Results.Json(response, statusCode: StatusCodes.Status503ServiceUnavailable);
+    })
+    .WithTags("Health")
+    .WithName("GetReadiness");
+
+app.MapPosApi();
 
 app.Run();
 
-/// <summary>Exposed for WebApplicationFactory based API tests in later milestones.</summary>
 public partial class Program;

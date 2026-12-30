@@ -1,0 +1,204 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:KiryanaPOS.Desktop.ViewModels"
+             xmlns:loc="using:KiryanaPOS.Desktop.Localization"
+             xmlns:views="using:KiryanaPOS.Desktop.Views"
+             xmlns:common="using:KiryanaPOS.Contracts.Common"
+             xmlns:cash="using:KiryanaPOS.Contracts.Cash"
+             x:Class="KiryanaPOS.Desktop.Views.CashView"
+             x:DataType="vm:CashViewModel">
+  <Grid RowDefinitions="Auto,*" RowSpacing="14">
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+      <loc:LocalizedText Key="Cash.Title" Classes="pageTitle" VerticalAlignment="Center" />
+      <Button Grid.Column="1" Classes="secondary" Command="{Binding RefreshCommand}" IsEnabled="{Binding IsNotBusy}">
+        <loc:LocalizedText Key="Common.Refresh" />
+      </Button>
+    </Grid>
+
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="14">
+        <views:AlertBanner />
+
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+          <Border Grid.Column="0" Classes="card">
+            <StackPanel Spacing="10">
+              <Grid ColumnDefinitions="*,Auto">
+                <loc:LocalizedText Key="Cash.Session" Classes="sectionTitle" VerticalAlignment="Center" />
+                <Border Grid.Column="1" Classes="soft" Padding="10,4">
+                  <TextBlock Text="{Binding SessionStateText}" FontWeight="SemiBold" FontSize="12"
+                             Foreground="{DynamicResource BrandDarkBrush}" />
+                </Border>
+              </Grid>
+
+              <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="10">
+                <StackPanel Grid.Row="0" Grid.Column="0" Spacing="2">
+                  <loc:LocalizedText Key="Cash.SessionDocument" Classes="label" />
+                  <TextBlock Text="{Binding SessionDocument}" FontWeight="SemiBold" />
+                </StackPanel>
+                <StackPanel Grid.Row="0" Grid.Column="1" Spacing="2">
+                  <loc:LocalizedText Key="Cash.Register" Classes="label" />
+                  <TextBlock Text="{Binding RegisterName}" FontWeight="SemiBold" />
+                </StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="0" Spacing="2">
+                  <loc:LocalizedText Key="Cash.OpenedAt" Classes="label" />
+                  <TextBlock Text="{Binding OpenedAtText}" />
+                </StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
+                  <loc:LocalizedText Key="Cash.OpeningFloat" Classes="label" />
+                  <TextBlock Text="{Binding OpeningFloatText}" />
+                </StackPanel>
+                <StackPanel Grid.Row="2" Grid.Column="0" Spacing="2">
+                  <loc:LocalizedText Key="Cash.ExpectedCash" Classes="label" />
+                  <TextBlock Text="{Binding ExpectedCashText}" FontSize="20" FontWeight="Bold"
+                             Foreground="{DynamicResource BrandDarkBrush}" />
+                </StackPanel>
+              </Grid>
+
+              <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0" IsVisible="{Binding IsClosed}">
+                <StackPanel Spacing="8">
+                  <loc:LocalizedText Key="Cash.OpenTitle" Classes="sectionTitle" />
+                  <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                    <StackPanel Grid.Column="0" Spacing="4">
+                      <loc:LocalizedText Key="Cash.OpenFloat" Classes="label" />
+                      <TextBox Text="{Binding OpenFloatInput, Mode=TwoWay}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="4">
+                      <loc:LocalizedText Key="Cash.OpenNotes" Classes="label" />
+                      <TextBox Text="{Binding OpenNotes, Mode=TwoWay}" />
+                    </StackPanel>
+                  </Grid>
+                  <Button Classes="primary" Command="{Binding OpenSessionCommand}" IsEnabled="{Binding IsNotBusy}" HorizontalAlignment="Left">
+                    <loc:LocalizedText Key="Cash.OpenButton" />
+                  </Button>
+                </StackPanel>
+              </Border>
+
+              <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0" IsVisible="{Binding IsOpen}">
+                <StackPanel Spacing="8">
+                  <loc:LocalizedText Key="Cash.CloseTitle" Classes="sectionTitle" />
+                  <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                    <StackPanel Grid.Column="0" Spacing="4">
+                      <loc:LocalizedText Key="Cash.CountedCash" Classes="label" />
+                      <TextBox Text="{Binding CloseCountedInput, Mode=TwoWay}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="4">
+                      <loc:LocalizedText Key="Cash.CloseNotes" Classes="label" />
+                      <TextBox Text="{Binding CloseNotes, Mode=TwoWay}" />
+                    </StackPanel>
+                  </Grid>
+                  <Button Classes="primary" Command="{Binding CloseSessionCommand}" IsEnabled="{Binding IsNotBusy}" HorizontalAlignment="Left">
+                    <loc:LocalizedText Key="Cash.CloseButton" />
+                  </Button>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </Border>
+
+          <Border Grid.Column="1" Classes="card">
+            <StackPanel Spacing="10">
+              <loc:LocalizedText Key="Cash.ExpenseTitle" Classes="sectionTitle" />
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="10" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8">
+                <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4">
+                  <loc:LocalizedText Key="Cash.ExpenseCategory" Classes="label" />
+                  <ComboBox ItemsSource="{Binding ExpenseCategories}" SelectedItem="{Binding SelectedExpenseCategory, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="cash:ExpenseCategoryDto">
+                        <TextBlock Text="{Binding Name}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                </StackPanel>
+                <StackPanel Grid.Row="0" Grid.Column="1" Spacing="4">
+                  <loc:LocalizedText Key="Cash.PaymentMethod" Classes="label" />
+                  <ComboBox ItemsSource="{Binding PaymentMethods}" SelectedItem="{Binding SelectedExpenseMethod, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="common:PaymentMethodDto">
+                        <TextBlock Text="{Binding Name}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                </StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="0" Spacing="4">
+                  <loc:LocalizedText Key="Cash.Amount" Classes="label" />
+                  <TextBox Text="{Binding ExpenseAmount, Mode=TwoWay}" />
+                </StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                  <loc:LocalizedText Key="Cash.Payee" Classes="label" />
+                  <TextBox Text="{Binding ExpensePayee, Mode=TwoWay}" />
+                </StackPanel>
+                <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Spacing="4">
+                  <loc:LocalizedText Key="Cash.Description" Classes="label" />
+                  <TextBox Text="{Binding ExpenseDescription, Mode=TwoWay}" />
+                </StackPanel>
+                <StackPanel Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" Spacing="4">
+                  <loc:LocalizedText Key="Cash.Reference" Classes="label" />
+                  <TextBox Text="{Binding ExpenseReference, Mode=TwoWay}" />
+                </StackPanel>
+              </Grid>
+              <Button Classes="primary" Command="{Binding CreateExpenseCommand}" IsEnabled="{Binding IsNotBusy}" HorizontalAlignment="Left">
+                <loc:LocalizedText Key="Cash.SaveExpense" />
+              </Button>
+            </StackPanel>
+          </Border>
+        </Grid>
+
+        <Grid ColumnDefinitions="1.4*,1*" ColumnSpacing="14">
+          <Border Grid.Column="0" Classes="card">
+            <StackPanel Spacing="10">
+              <loc:LocalizedText Key="Cash.Transactions" Classes="sectionTitle" />
+              <loc:LocalizedText Key="Cash.NoTransactions" Classes="muted" IsVisible="{Binding !HasTransactions}" />
+              <Grid ColumnDefinitions="1.15*,1.1*,0.7*,1*,1.4*,1*" ColumnSpacing="6" Margin="4,0">
+                <loc:LocalizedText Grid.Column="0" Key="Cash.Time" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="1" Key="Cash.Type" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="2" Key="Cash.Direction" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="3" Key="Common.Amount" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="4" Key="Cash.Description" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="5" Key="Cash.Document" Classes="colHeader" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding Transactions}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:CashTransactionRow">
+                    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="4,7">
+                      <Grid ColumnDefinitions="1.15*,1.1*,0.7*,1*,1.4*,1*" ColumnSpacing="6">
+                        <TextBlock Grid.Column="0" Text="{Binding TimeText}" FontSize="12" />
+                        <TextBlock Grid.Column="1" Text="{Binding TypeText}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="2" Text="{Binding DirectionText}" FontSize="12" />
+                        <TextBlock Grid.Column="3" Text="{Binding AmountText}" FontSize="12" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="4" Text="{Binding DescriptionText}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="5" Text="{Binding SourceDocument}" FontSize="12" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+
+          <Border Grid.Column="1" Classes="card">
+            <StackPanel Spacing="10">
+              <loc:LocalizedText Key="Cash.RecentExpenses" Classes="sectionTitle" />
+              <loc:LocalizedText Key="Cash.NoExpenses" Classes="muted" IsVisible="{Binding !HasRecentExpenses}" />
+              <ItemsControl ItemsSource="{Binding RecentExpenses}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ExpenseRow">
+                    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,7">
+                      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{Binding Description}" FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding AmountText}" FontWeight="SemiBold" FontSize="12.5" />
+                        <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                          <TextBlock Text="{Binding DocumentNumber}" Classes="muted" />
+                          <TextBlock Text="{Binding CategoryName}" Classes="muted" />
+                          <TextBlock Text="{Binding DateText}" Classes="muted" />
+                        </StackPanel>
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+        </Grid>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

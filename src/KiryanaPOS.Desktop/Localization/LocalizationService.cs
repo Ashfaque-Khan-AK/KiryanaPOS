@@ -41,16 +41,29 @@ public sealed class LocalizationService
 
     public string Get(string languageCode, string key)
     {
-        if (_catalogs.TryGetValue(languageCode, out var catalog) && catalog.TryGetValue(key, out var value))
+        if (TryGet(languageCode, key, out var value))
         {
             return value;
         }
 
-        if (_catalogs.TryGetValue(DefaultLanguage, out var fallback) && fallback.TryGetValue(key, out var fallbackValue))
+        throw new KeyNotFoundException($"Localization key '{key}' is missing for language '{languageCode}'.");
+    }
+
+    public bool TryGet(string languageCode, string key, out string value)
+    {
+        if (_catalogs.TryGetValue(languageCode, out var catalog) && catalog.TryGetValue(key, out var localized))
         {
-            return fallbackValue;
+            value = localized;
+            return true;
         }
 
-        throw new KeyNotFoundException($"Localization key '{key}' is missing for language '{languageCode}'.");
+        if (_catalogs.TryGetValue(DefaultLanguage, out var fallback) && fallback.TryGetValue(key, out var fallbackValue))
+        {
+            value = fallbackValue;
+            return true;
+        }
+
+        value = string.Empty;
+        return false;
     }
 }

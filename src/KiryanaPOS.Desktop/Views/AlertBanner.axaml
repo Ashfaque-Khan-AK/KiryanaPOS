@@ -1,0 +1,14 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:KiryanaPOS.Desktop.ViewModels"
+             x:Class="KiryanaPOS.Desktop.Views.AlertBanner"
+             x:DataType="vm:OperationViewModel">
+  <StackPanel Spacing="8">
+    <Border Classes="alertError" IsVisible="{Binding HasError}">
+      <TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap" Foreground="{DynamicResource DangerBrush}" />
+    </Border>
+    <Border Classes="alertSuccess" IsVisible="{Binding HasStatus}">
+      <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" Foreground="{DynamicResource SuccessBrush}" />
+    </Border>
+  </StackPanel>
+</UserControl>

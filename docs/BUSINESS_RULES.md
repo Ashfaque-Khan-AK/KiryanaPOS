@@ -1,6 +1,6 @@
 # KiryanaPOS Business Rules
 
-**Status of this document:** these are the normative rules the workflow layer must implement. The initial milestone has implemented the schema, constraints and integer math helpers only; sale/purchase workflows, UI screens and accounting services are **not yet built**. Where a rule depends on a product/tax/accounting choice that is still open, it is marked **[OPEN]** and repeated in `DECISIONS.md`.
+**Status of this document:** these are the normative rules for the business workflow layer. The current milestone implements the schema, constraints, integer math/calculators and posting services for products/opening stock, parties and payments, sales, sale returns, purchases, cash sessions, expenses and reports, plus the Avalonia desktop screens. Deferred workflows are explicitly marked below (purchase returns, stock adjustments beyond product opening, stock counts/transfers, payment/expense reversal endpoints, batch/expiry and printing). Where a rule depends on a product/tax/accounting choice that is still open, it is marked **[OPEN]** and repeated in `DECISIONS.md`.
 
 ## 1. Core principles
 
@@ -75,7 +75,7 @@ Sale returns restock at the original sale cost, which is blended into the curren
 
 - Customer balance sign: **positive = customer owes store (receivable/Udhar)**; negative = customer has store credit/advance.
 - Supplier balance sign: **positive = store owes supplier (payable)**; negative = supplier has credit/advance with the store (or store has paid ahead).
-- `Customer.CreditLimitPaisa` and `Supplier.CreditLimitPaisa` are limits (0 means no credit allowed unless a later, audited owner override is introduced). Before posting a credit sale, projected customer balance must be <= credit limit; before posting a credit purchase, projected supplier payable must be <= credit limit. **[OPEN]** whether limits are checked per store or per branch: balances are store-wide in the schema while ledger rows carry a branch id.
+- `Customer.CreditLimitPaisa` and `Supplier.CreditLimitPaisa` are limits (0 means no credit allowed). Before posting a credit sale, projected customer balance must be <= credit limit; before posting a credit purchase, projected supplier payable must be <= credit limit; implemented services reject overruns with `credit_limit_exceeded`. Limits are currently checked store-wide (balances are store-wide in the schema while ledger rows carry a branch id); per-branch checking remains **[OPEN]**.
 - Credit sale (`CreditPaisa > 0`) requires an identified customer (`Customers` FK and check constraint). Credit purchase always has a supplier.
 - Applying a customer advance (`AdvanceAppliedPaisa > 0`) requires an identified customer and uses only that customer's available negative balance; it may not exceed `GrandTotal - PaidTotal`. Available advance = `max(0, -Customer.BalancePaisa before posting)`.
 - Applying a supplier credit (`AdvanceAppliedPaisa > 0`) uses only that supplier's available negative balance and may not exceed `GrandTotal - PaidTotal`.
@@ -91,9 +91,9 @@ Sale returns restock at the original sale cost, which is blended into the curren
 
 - Cart must have at least one line; each line has positive quantity, non-negative price/discount, tax rate 0..10000, and sufficient branch stock for the converted base quantity (checked cumulatively across lines of the same product).
 - `SubtotalPaisa = sum(GrossAmountPaisa)`. `LineDiscountTotalPaisa = sum(LineDiscountPaisa)`. Line discounts cannot exceed line gross.
-- `InvoiceDiscountPaisa` must be between 0 and `Subtotal - LineDiscountTotal`. The invoice discount is allocated across lines pro rata to line `NetAmount` (before invoice discount), with rounding remainder assigned to the largest lines, so line net revenue after all discounts sums exactly to `Subtotal - LineDiscountTotal - InvoiceDiscount`. (The allocated amount is held in the workflow calculation; `SaleItems` stores line-level values as originally priced and is not rewritten after posting.)
-- Tax is computed per line on the discounted net amount as described in section 2; `TaxTotalPaisa = sum(TaxPaisa)`; `GrandTotalPaisa = Subtotal - LineDiscountTotal - InvoiceDiscount + TaxTotal = sum(LineTotal) - InvoiceDiscount` (tax not recomputed after the invoice discount in the initial model; **[OPEN]** whether invoice discount reduces taxable base).
-- Settlement: `GrandTotal = PaidTotal + AdvanceApplied + Credit`. `PaidTotal` is the sum of posted external `Payments` applied to this sale (only those whose `Purpose = SaleReceipt` and `Direction = MoneyIn`); `AdvanceApplied` consumes customer credit; `Credit` increases customer receivable.
+- `InvoiceDiscountPaisa` must be between 0 and `Subtotal - LineDiscountTotal`. The invoice discount is allocated across lines pro rata to line `NetAmount` (before invoice discount) using `DiscountAllocator` largest-remainder allocation (ties by larger line weight, then line order), so line net revenue after all discounts sums exactly to `Subtotal - LineDiscountTotal - InvoiceDiscount`. (`SaleItems` stores line-level values and the allocated invoice-discount share/net revenue.)
+- Tax is computed per line on the discounted net amount as described in section 2 using `SaleCalculator`: `TaxTotalPaisa = sum(TaxPaisa)`; `GrandTotalPaisa = Subtotal - LineDiscountTotal - InvoiceDiscount + TaxTotal = sum(LineTotal) - InvoiceDiscount`. Implemented default: tax-exclusive retail prices, tax computed per line before invoice discount and not recomputed after it; **[OPEN]** whether invoice discount should reduce taxable base.
+- Settlement: `GrandTotal = PaidTotal + AdvanceApplied + Credit`. `PaidTotal` is the sum of posted external `Payments` applied to this sale (only those with `Purpose = SaleReceipt` and `Direction = MoneyIn`); `AdvanceApplied` consumes customer credit; `Credit` increases customer receivable. A customer sale with no external tender is valid when credit/advance covers the full total; a walk-in sale with unpaid remainder is rejected with `credit_requires_customer`. Desktop POS accepts blank/zero tender rows (ignores zero amounts) and supports payment-less customer sales.
 - Payment rows must each have positive `AmountPaisa`; cash rows may carry `TenderedAmountPaisa >= AmountPaisa`. Change = cash tendered minus cash applied, only for cash-drawer methods, and equals `Sale.ChangePaisa`; non-cash tenders cannot overpay. Total cash change cannot exceed cash tendered for the sale. Change changes drawer movement, not revenue.
 - Every cash-drawer tender requires an open `CashSession` for the cashier's register and branch; non-cash tenders do not require a session but still post to their payment-method account.
 - Document number is allocated as `Sale` with the branch's sequence inside the transaction. `SoldByUserId` is the authenticated operator; `CashSessionId`, `DeviceRegistrationId` are recorded from the session/request context.
@@ -130,9 +130,9 @@ Let `R = Subtotal - LineDiscountTotal - InvoiceDiscount` (net revenue), `T = Tax
 - `GrossTotalPaisa = sum(GrossCostPaisa)`, `LineDiscountTotalPaisa = sum(LineDiscountPaisa)`, `TaxTotalPaisa = sum(TaxPaisa)`, `GrandTotalPaisa = GrossTotal - LineDiscountTotal - InvoiceDiscount + TaxTotal`.
 - Invoice discount is allocated across lines pro rata to line net cost (after line discounts), with rounding remainder to largest lines. Each line's carrying cost = `LineTotal - allocated invoice discount`. `PurchaseItem.BaseUnitCostMicroPaisa = round(carrying cost * 1,000,000,000 / BaseQuantityMilli)`. The sum of the carrying costs posted to Inventory equals `GrandTotalPaisa` exactly.
 - Settlement: `GrandTotal = PaidTotal + AdvanceApplied + Credit`. `PaidTotal` is the sum of `SupplierPayment` (MoneyOut) payments linked to this purchase; `AdvanceApplied` consumes a negative supplier balance; `Credit` increases supplier payable.
-- Duplicate supplier invoice numbers for the same supplier are rejected when `SupplierInvoiceNumber` is provided (filtered unique index).
-- Inventory carrying cost includes non-recoverable purchase tax in the initial model (see 6.4).
-- Purchase date/received time recorded in UTC; supplier and lines active; document number allocated for `Purchase`.
+- Duplicate supplier invoice numbers for the same supplier are rejected when `SupplierInvoiceNumber` is provided (filtered unique index); API returns HTTP 409 / `supplier_invoice_duplicate`.
+- Inventory carrying cost includes non-recoverable purchase tax in the implemented working model (see 6.4).
+- Purchase date/received time recorded in UTC; supplier and lines active; document number allocated for `Purchase`. Cash tenders in purchases are subject to the drawer availability guard (section 12).
 
 ### 6.2 Journal entry
 
@@ -149,21 +149,21 @@ Let `G = GrandTotal`, `Cogs` not applicable, `Inv` total carrying cost = `G` und
 
 ### 6.3 Stock effects
 
-For each line, in line order: create a `StockMovement` (`Purchase`, In, base quantity, actual unit cost micro = `BaseUnitCostMicroPaisa`, total cost = line carrying cost, balance after), update `StockBalances` with `WeightedAverageCost.ApplyReceipt` using existing quantity/average and received quantity/carrying cost, and update the `ProductBatch` received/remaining quantity when batch tracked. Per-line `TotalCostPaisa` sums exactly to `GrandTotalPaisa`.
+For each line, in line order: create a `StockMovement` (`Purchase`, In, base quantity, actual unit cost micro = `BaseUnitCostMicroPaisa`, total cost = line carrying cost, balance after), and update `StockBalances` with `WeightedAverageCost.ApplyReceipt` using existing quantity/average and received quantity/carrying cost. Per-line `TotalCostPaisa` sums exactly to `GrandTotalPaisa`. Batch-tracked purchasing/returns are not enabled in this release and are rejected with `batch_tracking_not_supported`; no batch quantities are updated.
 
 ### 6.4 Tax treatment **[OPEN]**
 
-The schema comments and current valuation rule assume purchase tax is **non-recoverable** and capitalized into inventory (`BaseUnitCostMicroPaisa` includes tax). If the store is sales-tax registered and can claim input tax, the rule must change: debit a separate `Input Tax Receivable` asset for recoverable tax, debit Inventory only with net-of-recoverable-tax cost, and credit AP with `GrandTotal`. This requires confirming the store's tax status before purchase workflows are implemented. The schema already stores `TaxPaisa`/`TaxRateBasisPoints` separately, so the data supports either treatment.
+Implemented working default: purchase tax is **non-recoverable** and capitalized into inventory (`BaseUnitCostMicroPaisa` includes tax; inventory debit equals `GrandTotal`). If the store is sales-tax registered and can claim input tax, the rule must change: debit a separate `Input Tax Receivable` asset for recoverable tax, debit Inventory only with net-of-recoverable-tax cost, and credit AP with `GrandTotal`. Confirming the store's tax status remains open; the schema already stores `TaxPaisa`/`TaxRateBasisPoints` separately, so the data supports either treatment.
 
 ## 7. Sale returns (credit notes)
 
-- A sale return references the original `Sale` and its `SaleItem` lines; only posted, non-fully-returned sales may be returned. Cumulative returned base quantity across all non-reversed returns for each `SaleItem` may not exceed the originally sold `BaseQuantityMilli` (application check, inside the immediate transaction).
-- Return quantity is positive, converted using the original line's conversion snapshot, and may not exceed the remaining returnable quantity. Return price, discount and tax rate come from the original sale line; the line's pre-invoice-discount net is reduced by the pro-rata share of the original invoice discount, so the header `SubtotalPaisa` is net revenue reversed after all original discounts. **[OPEN]** rounding and partial-return allocation policy for the original invoice discount (proposed: allocate by returned net value relative to original net; verify with accounting).
+- A sale return references the original `Sale` and its `SaleItem` lines; only posted, non-fully-returned sales may be returned. Cumulative returned selected quantity across prior returns for each `SaleItem` may not exceed the originally sold quantity (application check inside the immediate transaction).
+- Return quantity is positive, converted using the original line's conversion snapshot, and may not exceed the remaining returnable quantity. Return price, line discount and tax rate come from the original sale line; the return line's gross minus its pro-rata original line discount is taxed at the original tax rate, and the original invoice-discount share (allocated to the sale line by `DiscountAllocator`) is prorated across returned quantity with the remaining share taken on the final full return, so header `SubtotalPaisa` is net revenue reversed after all original discounts. Batch-tracked returns are rejected with `batch_tracking_not_supported`.
 - Header: `GrandTotalPaisa = SubtotalPaisa + TaxTotalPaisa = RefundedPaisa + CreditPaisa`.
-- `RefundedPaisa` is the sum of external `SaleRefund` (MoneyOut) payments linked to this return; `CreditPaisa` is the net amount added to the customer's credit/receivable. `CreditPaisa > 0` requires `CustomerId`; a customerless (walk-in) return must be refunded in full externally (`Credit = 0`).
-- `SaleReturnItems.RestockInventory` defaults true: good resalable goods go back into stock. If false (damaged/used/expired), no stock movement and `InventoryCostRestoredPaisa` must be 0. For restocked lines, `UnitCostMicroPaisa` = original `SaleItem.UnitCostMicroPaisa`, and `InventoryCostRestoredPaisa = ValuePaisa(BaseQuantityMilli, UnitCostMicroPaisa)`.
+- Implemented policy: `CreateSaleReturnRequest.RefundMethodId` present refunds the **full** return `GrandTotal` externally as one `SaleRefund` (MoneyOut) payment; `RefundMethodId` omitted sets `RefundedPaisa = 0` and credits the identified customer for the full `GrandTotal` (`CreditPaisa = GrandTotal`). `CreditPaisa > 0` requires `CustomerId`; a walk-in return must provide a refund method (`walk_in_refund_required`). The API does not expose a split refund-plus-credit request. Refund method requiring reference requires `RefundReferenceNumber`.
+- `SaleReturnItems.RestockInventory` defaults true: good resalable goods go back into stock when the product is stock-tracked. If false (damaged/used/expired) or product not stock-tracked, no stock movement and `InventoryCostRestoredPaisa` is 0. For restocked lines, `UnitCostMicroPaisa` = original `SaleItem.UnitCostMicroPaisa`, and `InventoryCostRestoredPaisa = ValuePaisa(BaseQuantityMilli, UnitCostMicroPaisa)`.
 - Posting requires an original sale in the same branch; return document number is allocated for `SaleReturn`.
-- For restocked lines create `StockMovement` (`SaleReturn`, In, original cost) and blend into `StockBalances` using `ApplyReceipt`; batch-tracked lines restore the original batch quantity. For non-restocked lines, no inventory movement.
+- For restocked lines create `StockMovement` (`SaleReturn`, In, original cost) and blend into `StockBalances` using `ApplyReceipt`. For non-restocked lines, no inventory movement. Batch-tracked lines are not supported.
 - COGS reversal = sum of restored inventory cost; debit Inventory, credit Cost of Goods Sold for that amount.
 
 ### 7.1 Journal entry
@@ -181,9 +181,11 @@ Let `Rr = SubtotalPaisa` (net return revenue excluding tax), `Tr = TaxTotalPaisa
 - Debits = `Rr + Tr + Cr = Gr + Cr`; credits = `Gr + Cr`. Balanced.
 - Each external refund `Payment` with `Purpose = SaleRefund` posts: **Debit** Accounts Receivable `Payment.Amount` (tagged with the return's CustomerId if any), **Credit** tender account. For identified customers, the return's AR credit `Gr` minus refund AR debits `Rf` leaves `CreditPaisa` as the net credit to the customer. For walk-in returns, AR is untagged and nets to zero.
 - Customer ledger (identified customer only): `SalesReturn` credit `Gr` linked to the return and journal; `RefundPaid` debit for each external refund, linked to payment and journal. No ledger entry exists for `CreditPaisa` separately (it is the residual). For walk-in, no ledger rows.
-- Cash-drawer refunds create `CashTransactions` (`SaleRefund`, Out, `AmountPaisa = Payment.Amount`, `PaymentId`, `SaleReturnId`, `CashSessionId`) and require an open cash session. The return is not complete until inventory, ledger, journal and cash rows all commit together.
+- Cash-drawer refunds create `CashTransactions` (`SaleRefund`, Out, `AmountPaisa = Payment.Amount`, `PaymentId`, `SaleReturnId`, `CashSessionId`), require an open cash session and require sufficient expected drawer cash (`insufficient_cash` otherwise). The return is not complete until inventory, ledger, journal and cash rows all commit together.
 
-## 8. Purchase returns (supplier debit notes)
+## 8. Purchase returns (supplier debit notes) — deferred in this milestone
+
+Purchase returns are **not implemented** in the current release (no API endpoint/UI/post service); batch/expiry is not supported either. The rules below remain the normative specification for a future milestone.
 
 - References the original `Purchase` and `PurchaseItem` lines; cumulative returned base quantity per item may not exceed purchased base quantity minus previous non-reversed returns. Supplier credit for the return is determined from the original line cost/discount/tax (with original invoice discount allocated pro-rata to returned net cost) and stored as `SubtotalPaisa`, `TaxTotalPaisa`, `GrandTotalPaisa = Subtotal + Tax`. **[OPEN]** whether supplier returns are always valued at original cost or can be negotiated; the schema stores the agreed `GrandTotal` and the computation must be auditable.
 - Inventory relief is at the **current weighted-average cost**, not original purchase cost: per line `InventoryUnitCostMicroPaisa` = branch/product average at posting; `InventoryValueRemovedPaisa = ValuePaisa(BaseQuantityMilli, average)`. Header `InventoryValueRemovedPaisa = sum(lines)` and must not exceed available stock; stock check is per line cumulative base quantity so stock never goes negative.
@@ -208,6 +210,8 @@ Let `G = GrandTotalPaisa`, `V = InventoryValueRemovedPaisa`, `P = PurchasePriceV
 - Inventory: create `StockMovement` (`PurchaseReturn`, Out, current average, total cost `V`, balance after) and update `StockBalances` (average unchanged unless depleted to zero). Batch quantities are reduced using the same batch policy.
 
 ## 9. Payments, tenders and cash drawer
+
+Implemented paths: sale receipts/refunds, customer receipts (on-account/advance), supplier payments, purchase tender payments and cash expenses. Payment/expense reversal endpoints and split refund+credit sale returns are not exposed yet; the reversal rules in 9.3 remain future specification.
 
 ### 9.1 Unified `Payments` table
 
@@ -248,12 +252,14 @@ A posted payment is never edited or deleted. Reverse it with a new `Payments` ro
 
 ## 10. Expenses
 
-- An expense has one `ExpenseCategory` (which supplies the expense ledger account `ExpenseAccountId`) and one `PaymentMethod` (which supplies the credit account), positive amount, description and optional payee/reference.
+- An expense has one `ExpenseCategory` (which supplies the expense ledger account `ExpenseAccountId`) and one `PaymentMethod` (which supplies the credit account), positive amount, description and optional payee/reference. Implemented API `POST /api/expenses` and desktop Cash & Expenses page post expenses.
 - Journal: **Debit** `ExpenseCategory.ExpenseAccountId` `AmountPaisa`; **Credit** `PaymentMethod.AccountId` `AmountPaisa`.
-- Expenses do **not** create `Payments` rows (PaymentPurpose has no expense value). If the payment method is a cash drawer, create one `CashTransactions` row (`ExpensePayment`, Out, `AmountPaisa`, `ExpenseId`, `CashSessionId`, source document = `Expense`) and require an open cash session. Non-cash expenses credit the bank/wallet clearing account with no cash transaction.
-- Posted expenses are immutable; reversing creates a linked `Expense` with `ReversalOfExpenseId`, mirrored journal, optional mirrored cash transaction, and marks the original `Status = Reversed`. The reversal's `ReversalOfExpenseId` is unique. Document number allocated for `DocumentType.Expense`.
+- Expenses do **not** create `Payments` rows (PaymentPurpose has no expense value). If the payment method is a cash drawer, create one `CashTransactions` row (`ExpensePayment`, Out, `AmountPaisa`, `ExpenseId`, `CashSessionId`, source document = `Expense`), require an open cash session and sufficient expected drawer cash (`insufficient_cash`). Non-cash expenses credit the bank/wallet clearing account with no cash transaction.
+- Posted expenses are immutable. The reversal workflow described here is deferred (no endpoint yet): reversing creates a linked `Expense` with `ReversalOfExpenseId`, mirrored journal, optional mirrored cash transaction, and marks the original `Status = Reversed`. The reversal's `ReversalOfExpenseId` is unique. Document number allocated for `DocumentType.Expense`.
 
 ## 11. Stock adjustments, stock counts and transfers
+
+**Implementation status:** dedicated adjustment, stock count and transfer endpoints/screens are deferred. Product creation/update with a positive opening quantity posts an `Opening` stock adjustment (inbound `Opening` movement, weighted-average receipt, journal to `3100` Opening Balance Equity) inside the product save transaction when opening stock is supplied for a newly created product. The rules below remain the normative specification for future adjustment/count/transfer workflows.
 
 ### 11.1 Stock adjustments
 
@@ -279,12 +285,13 @@ A posted payment is never edited or deleted. Reverse it with a new `Payments` ro
 
 ## 12. Cash sessions and end-of-day
 
-- A `CashRegister` belongs to a branch and may be tied to a device. Only one `Open` session per register is allowed (filtered unique index `UX_CashSessions_OneOpenSessionPerRegister`).
-- Opening a session requires a unique `DocumentNumber` (`DocumentType.CashSession`), opening float >= 0, and `OpenedByUserId`; opening float is recorded as a `CashTransactions` row (`OpeningFloat`, In, amount) linked to the session.
-- During an open session, every cash-drawer `Payment` and cash `Expense` must carry that `CashSessionId` and create its `CashTransaction` in the same transaction. A cash payment/expense without an open session is rejected. Non-cash tenders and expenses have `CashSessionId` null unless the store chooses to attribute them for reporting (not required by schema).
-- Expected cash = `OpeningFloatPaisa + sum(In cash transactions) - sum(Out cash transactions)`. On close: require counted cash >= 0, set `ExpectedCashPaisa`, `CountedCashPaisa`, `DifferencePaisa = Counted - Expected`, `ClosedAtUtc`, `ClosedByUserId`, `Status = Closed`. Once closed, no cash transaction may reference the session (application check; schema has no status check on `CashTransactions`, so enforce in the transaction).
-- Shortage (negative difference) is an expense; overage (positive) is other income. **[OPEN]** the accounting treatment and cash adjustment transaction at close: proposed journal for shortage Debit Cash Over/Short, Credit Cash in Drawer; overage Debit Cash in Drawer, Credit Cash Over/Short; no `CashTransaction` is forced by the schema, but the drawer GL must be reconciled to the counted amount via the Cash Over/Short journal. Implement only after account codes are approved.
-- Cash session close does not delete or modify payments; it only closes the header and records the count.
+- A `CashRegister` belongs to a branch and may be tied to a device. Only one `Open` session per register is allowed (filtered unique index `UX_CashSessions_OneOpenSessionPerRegister`). Implemented API: `POST /api/cash/open`, `POST /api/cash/close`, `GET /api/cash/status`; desktop Cash & Expenses page.
+- Opening a session requires a unique `DocumentNumber` (`DocumentType.CashSession`), opening float >= 0, and `OpenedByUserId`. When opening float is > 0, it is recorded as a `CashTransactions` row (`OpeningFloat`, In, amount) linked to the session; zero float creates no transaction row. Default seed opens an initial zero-float session `CS-{year}-000001`.
+- During an open session, every cash-drawer `Payment` and cash `Expense` must carry that `CashSessionId` and create its `CashTransaction` in the same transaction. A cash payment/expense without an open session is rejected (`cash_session_required`). Non-cash tenders and expenses have `CashSessionId` null.
+- Expected cash is the sum of all posted `CashTransactions` for the session (`sum(In) - sum(Out)`, including `OpeningFloat`); expected cash starts from zero rather than adding opening float separately (avoiding double counting). Implemented `PostingSupport.EnsureCashAvailableAsync` rejects any cash-out posting (cash purchase tender, supplier payment, cash expense, cash sale refund) when expected drawer cash is less than the amount, with validation code `insufficient_cash`; the check and posting share the same immediate transaction.
+- On close: require counted cash >= 0 and expected cash >= 0 (a negative expected drawer is rejected with `cash_drawer_overdrawn`, instructing the operator to record cash receipts before closing rather than failing at the schema constraint). Set `ExpectedCashPaisa`, `CountedCashPaisa`, `DifferencePaisa = Counted - Expected`, `ClosedAtUtc`, `ClosedByUserId`, `Status = Closed`. Once closed, no cash transaction may reference the session (application check inside the transaction).
+- Implemented variance accounting: difference != 0 posts a balanced journal with system account `5200` Cash Over/Short as expense-normal: shortage (`difference < 0`) Debit `5200` / Credit `1000` Cash in Drawer for `-difference`; overage (`difference > 0`) Debit `1000` / Credit `5200` for `difference`. No `CashTransaction` is forced by the schema; the drawer GL is reconciled to counted cash via this journal. Zero difference creates no journal. Final classification remains subject to accountant sign-off (ADR-029).
+- Cash session close does not delete or modify payments or cash transactions; it only closes the header and, when needed, posts the variance journal. Closed-session history remains visible via `GET /api/cash/status` / persisted session rows.
 
 ## 13. Journals, chart of accounts and control reconciliation
 
@@ -296,40 +303,47 @@ A posted payment is never edited or deleted. Reverse it with a new `Payments` ro
 - `SourceDocumentType`, `SourceDocumentId`, `SourceDocumentNumber` identify the originating business document; every posted financial document must have a journal (within the zero-total exception noted above). Reversals set `ReversalOfJournalEntryId` unique and mark the original `Status = Reversed`; reversal lines post the exact opposite account/amounts and reverse memo semantics.
 - `JournalEntry.PostedByUserId` is the authenticated poster; `PostedAtUtc`/`EntryDateUtc` are UTC server time; `PostingDate` is the store-local business date converted to a date.
 
-### 13.2 Proposed chart of accounts (not yet seeded) **[OPEN]**
+### 13.2 System chart of accounts (seeded working defaults)
 
-The workflow milestone needs a system chart of accounts. Proposed initial account codes (store-specific codes may be renumbered before seeding, but system accounts need stable semantics):
+`StoreSetupSeeder` seeds these system accounts on a fresh store; adopted as working defaults so posting workflows can run, with final codes/classification still open for accountant sign-off (ADR-029):
 
-| Code (proposed) | Name | Type | Normal | Control/system | Used for |
+| Code seeded | Name | Type | Normal | Control/system | Used for |
 |---|---|---|---|---|---|
 | 1000 | Cash in Drawer | Asset | Debit | System/control | Cash payment methods (`IsCashDrawer`) |
-| 1010 | Bank / Card / Wallet Clearing | Asset | Debit | Control per method | Non-cash payment methods; one account or sub-accounts per method |
+| 1010 | Card Clearing | Asset | Debit | Control per method | Card payment method |
+| 1020 | Bank Clearing | Asset | Debit | Control per method | Bank transfer payment method |
+| 1030 | Wallet Clearing | Asset | Debit | Control per method | Mobile wallet payment method |
+| 1090 | Other Clearing | Asset | Debit | Control per method | Other non-cash methods |
 | 1100 | Accounts Receivable | Asset | Debit | Customer control | Customer subledger (full invoice debits, payment/refund credits) |
 | 1200 | Inventory | Asset | Debit | System/control | Perpetual weighted-average inventory value |
-| 2000 | Accounts Payable | Liability | Credit | Supplier control | Supplier subledger (full purchase credits, returns/payments debits) |
+| 2000 | Accounts Payable | Liability | Credit | Supplier control | Supplier subledger (full purchase credits, payments debits) |
 | 2100 | Tax Payable | Liability | Credit | System | Output tax collected, net of tax reversed on returns **[OPEN tax]** |
 | 3000 | Owner's Equity | Equity | Credit | Optional | Capital contributions |
 | 3100 | Opening Balance Equity | Equity | Credit | System | Opening stock and opening party balances |
-| 4000 | Sales Revenue | Income | Credit | System | Net merchandise revenue after discounts |
+| 4000 | Sales Revenue | Income | Credit | System | Net merchandise revenue after discounts (before invoice discount as implemented) |
 | 4100 | Sales Returns | Income (contra) | Debit | System | Net sales return value excluding tax |
 | 4200 | Inventory Adjustment Gain | Income | Credit | System | Stock increases other than opening/purchase |
-| 4300 | Purchase Price Variance | Income or Expense **[OPEN]** | Credit proposed | System | Difference between supplier return credit and inventory value removed; may carry debit or credit balance |
+| 4300 | Purchase Price Variance | Expense/income working default **[OPEN final classification]** | Credit/debit | System | Difference between supplier return credit and inventory value removed; may carry debit or credit balance |
 | 5000 | Cost of Goods Sold | Expense | Debit | System | COGS at weighted average; restored on restock returns |
 | 5100 | Inventory Write-Off | Expense | Debit | System | Decreases, damage, expiry, count losses |
-| 5200 | Cash Over / Short | Expense or Income **[OPEN]** | Debit proposed | System | Negative = shortage debit, positive = overage credit |
-| 6000+ | Operating Expenses | Expense | Debit | Per category | One account per `ExpenseCategory` (rent, utilities, salaries, etc.) |
+| 5200 | Cash Over / Short | Expense | Debit/credit | System | Shortage debit, overage credit on cash session close |
+| 6000 | Rent Expense | Expense | Debit | `RENT` category | Rent expenses |
+| 6100 | Utilities Expense | Expense | Debit | `UTIL` category | Utilities expenses |
+| 6200 | Salaries Expense | Expense | Debit | `SAL` category | Salaries expenses |
+| 6300 | Transport Expense | Expense | Debit | `TRANS` category | Transport expenses |
+| 6400 | Other Expenses | Expense | Debit | `OTHER` category | Other expenses |
 
-- The exact names/codes, whether Purchase Price Variance and Cash Over/Short are income or expense accounts, whether tax is recoverable, and whether branch-level accounts are required are **[OPEN]** and need store/accountant approval before seeding.
-- Control account reconciliation: at any time, for each customer, `sum(AR JournalLines tagged CustomerId)` over all posted journals equals `Customer.BalancePaisa` and equals the latest `CustomerLedgerEntries.BalanceAfterPaisa`. The same holds for suppliers and AP (with sign conventions: AR debit-positive; AP credit-positive). Walk-in sale/refund AR lines are untagged and must net to zero per document; AR control balance therefore consists only of identified-customer balances. A reconciliation test/report must prove this after every posting in the workflow tests.
-- There is no automatic period-close, retained earnings rollover, or opening-balance import workflow yet; those belong to the accounting milestone.
+- Final codes/names, whether Purchase Price Variance and Cash Over/Short are income or expense accounts, whether tax is recoverable, and whether branch-level accounts are required remain open for store/accountant approval; current workflows post against the seeded defaults above.
+- Control account reconciliation: at any time, for each customer, `sum(AR JournalLines tagged CustomerId)` over all posted journals equals `Customer.BalancePaisa` and equals the latest `CustomerLedgerEntries.BalanceAfterPaisa`. The same holds for suppliers and AP (with sign conventions: AR debit-positive; AP credit-positive). Walk-in sale/refund AR lines are untagged and net to zero per document; AR control balance therefore consists only of identified-customer balances. `WorkflowTests` assert journal balance and report/trial-balance tie-outs after implemented postings.
+- There is no automatic period-close, retained earnings rollover, or opening-balance import workflow yet; those belong to a later accounting milestone.
 
 ## 14. Document numbering
 
 - Number sequences are keyed by `(BranchId, DocumentType, SeriesCode, PeriodKey)`. Allocate only within the immediate transaction that posts the document (`NumberSequenceAllocator.AllocateAsync`); if the transaction rolls back the number is not consumed. Sequence edits increment `RowVersion` and participate in optimistic concurrency.
 - Format: `Prefix + PeriodKey + "-" + zero-padded NextNumber` when `PeriodKey` is non-empty; otherwise `Prefix + zero-padded NextNumber`. Example: `INV-` + period `2026` + `-` + `000001` => `INV-2026-000001`. Default padding is 6 and must be 1..12.
 - Period key: `Never` -> empty; `Yearly` -> `yyyy`; `Monthly` -> `yyyyMM`; `Daily` -> `yyyyMMdd`, computed in the store's time zone at document time (default `Asia/Karachi`). `SeriesCode` defaults to `DEFAULT`; different terminals can use different series prefixes if a store wants per-terminal numbering; the unique key per branch/type/series/period prevents collisions. Terminal identity is also recorded on supported documents (`DeviceRegistrationId`).
-- Document types with sequences: `Sale`, `SaleReturn`, `Purchase`, `PurchaseReturn`, `StockAdjustment`, `StockCount`, `StockTransfer`, `Payment`, `Expense`, `JournalEntry`, `CashSession`. `HeldSales.HoldNumber` is unique per branch but is not a `DocumentType`; its format is **[OPEN]** (proposed: separate hold counter or timestamp-based code).
-- Sequence rows for a store/branch are created lazily or by onboarding seed; missing/inactive sequence is a configuration error, never a silent fallback to an unformatted number.
+- Document types with sequences: `Sale`, `SaleReturn`, `Purchase`, `PurchaseReturn`, `StockAdjustment`, `StockCount`, `StockTransfer`, `Payment`, `Expense`, `JournalEntry`, `CashSession`. Seeded defaults use yearly reset and prefixes `INV-` (Sale), `SR-` (SaleReturn), `PUR-` (Purchase), `PR-` (PurchaseReturn), `ADJ-` (StockAdjustment), `SC-` (StockCount), `TR-` (StockTransfer), `PAY-` (Payment), `EXP-` (Expense), `JV-` (JournalEntry), `CS-` (CashSession). `HeldSales.HoldNumber` is unique per branch but is not a `DocumentType`; its format is **[OPEN]** (proposed: separate hold counter or timestamp-based code).
+- Sequence rows for a store/branch are created lazily by `NumberSequenceAllocator` on first allocation (using the document type's default prefix/reset/padding), then reused per branch/type/series/period; an inactive sequence is a configuration error, never a silent fallback to an unformatted number. Integration tests verify rollback returns numbers and concurrent terminals cannot duplicate.
 
 ## 15. Reversals, immutability and audit
 
@@ -346,44 +360,44 @@ The workflow milestone needs a system chart of accounts. Proposed initial accoun
 - The host API is the only process that opens SQLite. Desktop terminals call the API over loopback or LAN; offline means no internet/cloud dependency, not independent terminal databases in the initial single-PC/LAN architecture.
 - Every mutating request runs in `SqliteTransactionManager.BeginImmediateAsync`; stock check, weighted-average math, sequence allocation, running balances, journal posting and document saves commit together or not at all.
 - Optimistic concurrency: update/close commands include the client's `RowVersion`; mismatch returns 409 Conflict with ProblemDetails and does not overwrite. A retry must re-read the current row first. Financial posting validations that depend on balance use the immediate write lock, not stale client state.
-- Retried posting requests must be idempotent: the API accepts an `Idempotency-Key` per command; `IdempotencyKeys` unique `(StoreId, Operation, IdempotencyKeyValue)` records request hash, `InProgress` -> `Completed`/`Failed`, status code and response body; same key + same hash returns the stored response without re-posting; same key + different hash returns 409/422; crashed `InProgress` rows expire and may be cleaned up. Schema exists; middleware/implementation is part of the API milestone.
+- Retried posting requests must be idempotent by design: the API is intended to accept an `Idempotency-Key` per command; `IdempotencyKeys` unique `(StoreId, Operation, IdempotencyKeyValue)` records request hash, `InProgress` -> `Completed`/`Failed`, status code and response body; same key + same hash returns the stored response without re-posting; same key + different hash returns 409/422; crashed `InProgress` rows expire and may be cleaned up. Schema exists; middleware/implementation is still deferred. Current desktop relies on explicit user action/disabled busy state to avoid duplicate submits, not idempotency keys.
 - SQLite retry policy: busy/locked errors are bounded retries with jitter; `SQLITE_BUSY` on foreign process/file sharing is not supported because the database must remain local to the host machine.
 - No cloud sync runs in the initial milestone. `SyncQueue`, `SyncHistories` and `SyncConflicts` are dormant for a future PostgreSQL/cloud target; when activated, local timestamps/device ids/UUIDv7 ids support last-writer-wins only for non-financial masters, while financial conflicts must be explicit `SyncConflicts` records and never silently overwrite.
 
 ## 17. Localization and formatting
 
 - Supported language codes start with `en` (LTR), `ur` (Urdu, RTL) and `sd` (Sindhi, RTL), seeded in `Languages`. All three are active by default; `LocalizedResources` holds store overrides, `ProductTranslations` holds localized names/search keywords, `ReceiptTemplates` holds multilingual receipt layouts, and `PrintJobs` records the language used.
-- No user-facing string is hardcoded in views or API responses sent to UI: labels, validation messages, receipt content and error messages resolve through localized resources keyed by language; English is the fallback. Product names fall back to `Product.Name` if a translation is missing. `[OPEN]` full resource catalog strategy (which keys, who maintains Urdu/Sindhi translations) and embedding Noto Nastaliq/Devanagari fonts for consistent shaping; system fallback fonts are used initially.
-- Right-to-left layout mirrors the full UI when `Language.Direction = Rtl`; numbers remain Western digits (or a future locale choice), currency symbol is `Rs`/`PKR` with paisa stored as integer. `DateTimeOffset` is stored UTC but displayed in the store time zone; receipts print the localized template.
-- Printing: a `PrintJob` stores the rendered payload, template id, language, copy count and status for reliable reprint/audit. Format of `ReceiptTemplates.TemplateBody` JSON is **[OPEN]**; it must be versioned before template authors depend on it.
+- Implemented desktop: all visible labels/messages resolve from embedded `en`/`ur`/`sd` JSON catalogs (426 keys each, key/placeholder parity and referenced-key validation) through `LocalizationService`/`LocalizedText`; no hardcoded user-facing UI strings. Server validation errors are returned as English ProblemDetails with machine `code`; the desktop maps known codes to localized `Error.*` messages. Product names fall back to `Product.Name`; server entity names (products/categories/payment methods) are stored names, not yet translated via `ProductTranslations`/`LocalizedResources` in workflows. Embedding Noto Nastaliq/Devanagari fonts for consistent shaping remains **[OPEN]**; system fallback fonts are used initially.
+- Right-to-left layout mirrors the full UI when `Language.Direction = Rtl`; numbers remain Western digits (or a future locale choice), currency symbol is `Rs`/`PKR` with paisa stored as integer. Desktop money parsing/formatting uses integer-safe `Formatters`. `DateTimeOffset` is stored UTC but displayed in the store time zone; on-screen receipt summary follows the selected language, while printer templates remain future work.
+- Printing: a `PrintJob` stores the rendered payload, template id, language, copy count and status for reliable reprint/audit. Format of `ReceiptTemplates.TemplateBody` JSON is **[OPEN]**; it must be versioned before template authors depend on it. Current desktop shows an on-screen receipt view/summary; no printer transport/template rendering exists yet.
 
 ## 18. Validation and testing expectations for workflows
 
-The workflow milestone must add integration tests that prove, at minimum:
+Integration tests in `tests/KiryanaPOS.IntegrationTests/WorkflowTests.cs` and existing unit/integration tests currently cover the implemented workflows and at minimum should continue to prove:
 
-1. Sale with mixed cash/card/advance/credit: balanced journal, customer ledger/control tie-out, stock issue at weighted average, COGS, payment/cash rows, no negative stock.
-2. Rollback atomicity: a failure at any step (insufficient stock, numbering, journal check, trigger) leaves no header, movement, ledger, journal, payment, cash row or consumed number.
-3. Weighted-average receipt/issue/return sequence including zero-stock reset, free sample, sale return restoring original cost, purchase return variance and transfer blending.
-4. Purchase and purchase-return journals with AP control and supplier subledger tie-out, including payable advance cases.
-5. Sale return partial quantities, restock vs non-restock, customer credit vs refund split, and cumulative return limits.
-6. Expense cash and non-cash; cash session open/close; cash-only enforcement; expected cash math.
-7. Stock adjustment, stock count posting, and transfer dispatch/receipt with no negative stock and correct ledger balances.
-8. Reversal of every document type with unique reversal constraints, mirror journals/ledgers/movements, and immutability triggers; direct SQL update/delete attempts rejected.
-9. Numbering: rollback, concurrent terminals, period reset, prefix/padding formats and duplicate supplier invoice rejection.
-10. Concurrency/idempotency: two terminals competing for last stock unit (one succeeds), duplicate idempotency key returns same response, stale RowVersion returns conflict.
-11. Localization: every key resolves in en/ur/sd, RTL direction flips layout direction, receipts print in selected language.
+1. **Implemented/covered:** sale with mixed cash/card/advance/credit and payment-less customer sales, balanced journal, customer ledger/control tie-out, stock issue at weighted average, COGS, payment/cash rows, no negative stock.
+2. **Implemented/covered:** rollback atomicity for insufficient drawer cash, duplicate invoice, validation failure and stock checks — no header, movement, ledger, journal, payment, cash row or consumed number on failure; numbering rollback/concurrency tests.
+3. **Implemented/covered:** weighted-average receipt/issue/return sequence including zero-stock reset, free sample/opening stock and sale return restoring original cost; purchase-return variance and transfer blending remain future.
+4. **Implemented/covered:** purchase journal with AP control and supplier subledger tie-out, supplier payment/advance cases; purchase-return journal remains future.
+5. **Implemented/covered:** sale return partial quantities, restock vs non-restock, customer credit vs external refund, cumulative return limits, walk-in refund requirement.
+6. **Implemented/covered:** expense cash and non-cash, cash session open/close, expected cash math, cash session/availability enforcement (`insufficient_cash`, `cash_drawer_overdrawn`), cash over/short variance journal.
+7. **Future (deferred workflows):** stock adjustment beyond product opening, stock count posting, transfer dispatch/receipt.
+8. **Future (deferred):** reversal of every document type with unique reversal constraints, mirror journals/ledgers/movements; immutability triggers/direct SQL update/delete rejection already covered at schema level.
+9. **Implemented/covered:** numbering rollback, concurrent terminals, period reset, prefix/padding formats, duplicate supplier invoice rejection (409/`supplier_invoice_duplicate`).
+10. **Similarly covered:** stale RowVersion concurrency mapped to conflict; idempotency-key middleware scenario remains future.
+11. **Implemented/covered:** every catalog key resolves in en/ur/sd with parity and referenced-key validation; manual UI smoke verifies RTL direction flips and loaded-data language switching; printed receipts remain future.
 
 ## 19. Open business/accounting questions
 
-The following must be answered by the product owner/accountant before or during the workflow milestone; each affects concrete posting rules:
+The following must be answered by the product owner/accountant before or during later workflow milestones; current working defaults are implemented where noted:
 
-1. Tax model: exclusive vs inclusive retail prices; default sales tax rate(s); purchase tax recoverable or capitalized; tax rounding per line vs invoice; further/withholding tax; tax registration details.
-2. Exact chart of accounts codes/names and whether Purchase Price Variance and Cash Over/Short are income or expense; treatment of cash session differences.
-3. Purchase return valuation policy: original cost, negotiated credit, or current average? How invoice-level discounts are credited on partial returns.
-4. Sale return policy: how original invoice discounts are allocated to partial returns; return window/permission rules; restocking fee/restock decision permissions.
-5. Customer/supplier credit limits: per store vs per branch; whether credit limit blocks posting or only warns; whether limits apply to advances.
-6. Negative-advance refund policy and whether walk-in customers can receive account credit (schema currently forbids without CustomerId).
-7. Included features scope: batch/expiry allocation policy (FEFO proposed), serial/IMEI tracking (not in schema), promotions/price rules, loyalty points, weighing-scale integration, barcode label printing.
-8. Receipt template JSON schema/versioning, print transport (Windows spooler, ESC/POS network/USB) and whether printing is deferred offline.
-9. Password/PIN hashing and authentication policy, default roles/permissions, first-run admin bootstrap, LAN HTTPS/binding policy, session timeouts, lockout thresholds.
-10. Backup retention/restore automation and migration deployment policy for single-PC vs LAN host.
+1. Final tax model: exclusive vs inclusive retail prices; default sales tax rate(s); purchase tax recoverable or capitalized (currently non-recoverable/capitalized working default); tax rounding per line vs invoice (currently per line); further/withholding tax; tax registration details.
+2. Final chart-of-accounts codes/names and whether Purchase Price Variance and Cash Over/Short are income or expense (seeded working defaults `4300`/`5200`); treatment of cash session differences (currently `5200`).
+3. Purchase return valuation policy: original cost, negotiated credit, or current average? How invoice-level discounts are credited on partial returns (purchase returns not yet implemented).
+4. Return window/permission rules and restocking fee/restock decision permissions (discount/invoice-share pro-rata and full-refund-or-credit policy implemented for current API).
+5. Customer/supplier credit limits: per branch vs store-wide (currently store-wide enforced), whether limits apply to advances, and whether overrides are allowed.
+6. Negative-advance refund policy; whether walk-in customers can receive account credit (currently forbidden without CustomerId).
+7. Included features scope: batch/expiry allocation policy (currently rejected with `batch_tracking_not_supported`), serial/IMEI tracking, promotions/price rules, loyalty points, weighing-scale integration, barcode label printing, stock counts/transfers, held sales.
+8. Receipt template JSON schema/versioning, print transport (Windows spooler, ESC/POS network/USB) and offline printing (currently on-screen summary only).
+9. Password/PIN hashing and authentication policy, local `owner` sentinel transition, default roles/permissions, first-run admin bootstrap, LAN HTTPS/binding policy, session timeouts, lockout thresholds.
+10. Backup retention/restore automation and migration deployment policy for single-PC vs LAN host; payment/expense reversal and idempotency middleware policy.

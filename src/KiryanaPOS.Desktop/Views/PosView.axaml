@@ -1,0 +1,251 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:KiryanaPOS.Desktop.ViewModels"
+             xmlns:loc="using:KiryanaPOS.Desktop.Localization"
+             xmlns:views="using:KiryanaPOS.Desktop.Views"
+             xmlns:common="using:KiryanaPOS.Contracts.Common"
+             x:Class="KiryanaPOS.Desktop.Views.PosView"
+             x:DataType="vm:PosViewModel">
+  <Grid RowDefinitions="Auto,*" RowSpacing="14">
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+      <loc:LocalizedText Key="Pos.Title" Classes="pageTitle" VerticalAlignment="Center" />
+      <Button Grid.Column="1" Classes="secondary" Command="{Binding RefreshCommand}" IsEnabled="{Binding IsNotBusy}">
+        <loc:LocalizedText Key="Common.Refresh" />
+      </Button>
+    </Grid>
+
+    <Grid Grid.Row="1" ColumnDefinitions="0.82*,1.35*" ColumnSpacing="14">
+      <Border Grid.Column="0" Classes="card">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
+          <loc:LocalizedText Grid.Row="0" Key="Pos.Products" Classes="sectionTitle" />
+          <StackPanel Grid.Row="1" Spacing="4">
+            <loc:LocalizedText Key="Pos.SearchPlaceholder" Classes="muted" />
+            <TextBox Text="{Binding ProductSearchText, Mode=TwoWay}" />
+          </StackPanel>
+          <Grid Grid.Row="2" RowDefinitions="Auto,*">
+            <loc:LocalizedText Grid.Row="0" Key="Pos.EmptyProducts" Classes="muted" Margin="0,10"
+                               IsVisible="{Binding HasNoProducts}" />
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+              <ItemsControl ItemsSource="{Binding Products}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:PosProductRow">
+                    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,8">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <StackPanel Grid.Column="0" Spacing="2">
+                          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" />
+                          <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="{Binding Sku}" Classes="muted" />
+                            <TextBlock Text="{Binding PriceText}" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource BrandDarkBrush}" />
+                            <TextBlock Text="{Binding StockText}" Classes="muted" />
+                          </StackPanel>
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="secondary" Command="{Binding AddCommand}"
+                                VerticalAlignment="Center" Padding="12,6">
+                          <loc:LocalizedText Key="Pos.Add" />
+                        </Button>
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Grid>
+        </Grid>
+      </Border>
+
+      <ScrollViewer HorizontalScrollBarVisibility="Disabled" Grid.Column="1" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="12">
+          <views:AlertBanner />
+
+          <Border Classes="card" IsVisible="{Binding ReceiptVisible}">
+            <StackPanel Spacing="8">
+              <Grid ColumnDefinitions="*,Auto">
+                <loc:LocalizedText Key="Pos.Receipt" Classes="sectionTitle" />
+                <Button Grid.Column="1" Classes="secondary" Command="{Binding DismissReceiptCommand}">
+                  <loc:LocalizedText Key="Pos.CloseReceipt" />
+                </Button>
+              </Grid>
+              <TextBox Text="{Binding ReceiptText}" IsReadOnly="True" AcceptsReturn="True"
+                       TextWrapping="NoWrap" FontFamily="Consolas, Courier New, monospace" MinHeight="160" MaxHeight="260" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="card">
+            <StackPanel Spacing="10">
+              <Grid ColumnDefinitions="*,Auto">
+                <loc:LocalizedText Key="Pos.Cart" Classes="sectionTitle" />
+                <Button Grid.Column="1" Classes="secondary" Command="{Binding ClearCartCommand}" IsEnabled="{Binding IsNotBusy}">
+                  <loc:LocalizedText Key="Pos.Clear" />
+                </Button>
+              </Grid>
+
+              <loc:LocalizedText Key="Pos.EmptyCart" Classes="muted" IsVisible="{Binding !HasCartLines}" Margin="0,8" />
+
+              <StackPanel IsVisible="{Binding HasCartLines}" Spacing="6">
+                <Grid ColumnDefinitions="1.6*,0.65*,0.75*,0.85*,Auto" ColumnSpacing="6" Margin="2,0">
+                  <loc:LocalizedText Grid.Column="0" Key="Purchases.LineProduct" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="1" Key="Pos.Quantity" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="2" Key="Pos.Discount" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="3" Key="Pos.LineTotal" Classes="colHeader" />
+                </Grid>
+                <ItemsControl ItemsSource="{Binding CartLines}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:CartLineViewModel">
+                      <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="2,7">
+                        <Grid ColumnDefinitions="1.6*,0.65*,0.75*,0.85*,Auto" ColumnSpacing="6">
+                          <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding ProductName}" FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding UnitPriceText}" Classes="muted" />
+                          </StackPanel>
+                          <TextBox Grid.Column="1" Text="{Binding QuantityText, Mode=TwoWay}" MinHeight="32" Padding="6,4" />
+                          <TextBox Grid.Column="2" Text="{Binding LineDiscountText, Mode=TwoWay}" MinHeight="32" Padding="6,4" />
+                          <TextBlock Grid.Column="3" Text="{Binding LineTotalText}" FontWeight="SemiBold" FontSize="12.5"
+                                     VerticalAlignment="Center" />
+                          <Button Grid.Column="4" Classes="secondary" Command="{Binding RemoveCommand}"
+                                  Padding="9,5" VerticalAlignment="Center">
+                            <loc:LocalizedText Key="Pos.RemoveLine" />
+                          </Button>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+
+              <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+                <Grid ColumnDefinitions="1.1*,1*" ColumnSpacing="18">
+                  <StackPanel Grid.Column="0" Spacing="10">
+                    <Grid ColumnDefinitions="1.1*,0.9*" ColumnSpacing="8">
+                      <StackPanel Grid.Column="0" Spacing="4">
+                        <loc:LocalizedText Key="Pos.Customer" Classes="label" />
+                        <ComboBox ItemsSource="{Binding Customers}" SelectedItem="{Binding SelectedCustomer, Mode=TwoWay}"
+                                  HorizontalAlignment="Stretch">
+                          <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:CustomerOption">
+                              <TextBlock Text="{Binding Name}" />
+                            </DataTemplate>
+                          </ComboBox.ItemTemplate>
+                        </ComboBox>
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Spacing="4">
+                        <loc:LocalizedText Key="Pos.InvoiceDiscount" Classes="label" />
+                        <TextBox Text="{Binding InvoiceDiscountText, Mode=TwoWay}" />
+                      </StackPanel>
+                    </Grid>
+
+                    <StackPanel Spacing="4">
+                      <loc:LocalizedText Key="Pos.Notes" Classes="label" />
+                      <TextBox Text="{Binding SaleNotes, Mode=TwoWay}" />
+                    </StackPanel>
+
+                    <Border Classes="soft">
+                      <StackPanel Spacing="5">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <loc:LocalizedText Grid.Column="0" Key="Pos.Subtotal" Classes="muted" />
+                          <TextBlock Grid.Column="1" Text="{Binding SubtotalText}" FontSize="12.5" />
+                        </Grid>
+                        <Grid ColumnDefinitions="*,Auto">
+                          <loc:LocalizedText Grid.Column="0" Key="Pos.Discount" Classes="muted" />
+                          <TextBlock Grid.Column="1" Text="{Binding DiscountText}" FontSize="12.5" />
+                        </Grid>
+                        <Grid ColumnDefinitions="*,Auto">
+                          <loc:LocalizedText Grid.Column="0" Key="Pos.Tax" Classes="muted" />
+                          <TextBlock Grid.Column="1" Text="{Binding TaxText}" FontSize="12.5" />
+                        </Grid>
+                        <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,6,0,0">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <loc:LocalizedText Grid.Column="0" Key="Pos.GrandTotal" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding GrandTotalText}" FontSize="20" FontWeight="Bold"
+                                       Foreground="{DynamicResource BrandDarkBrush}" />
+                          </Grid>
+                        </Border>
+                        <Grid ColumnDefinitions="*,Auto">
+                          <loc:LocalizedText Grid.Column="0" Key="Pos.Paid" Classes="muted" />
+                          <TextBlock Grid.Column="1" Text="{Binding PaidText}" FontSize="12.5" />
+                        </Grid>
+                        <Grid ColumnDefinitions="*,Auto">
+                          <loc:LocalizedText Grid.Column="0" Key="Pos.AdvanceAvailable" Classes="muted" />
+                          <TextBlock Grid.Column="1" Text="{Binding AdvanceAvailableText}" FontSize="12.5" />
+                        </Grid>
+                        <Grid ColumnDefinitions="*,Auto">
+                          <loc:LocalizedText Grid.Column="0" Key="Pos.AdvanceApplied" Classes="muted" />
+                          <TextBlock Grid.Column="1" Text="{Binding AdvanceAppliedText}" FontSize="12.5" />
+                        </Grid>
+                        <Grid ColumnDefinitions="*,Auto">
+                          <loc:LocalizedText Grid.Column="0" Key="Pos.Credit" Classes="muted" />
+                          <TextBlock Grid.Column="1" Text="{Binding CreditText}" FontSize="12.5" FontWeight="SemiBold" />
+                        </Grid>
+                        <Grid ColumnDefinitions="*,Auto">
+                          <loc:LocalizedText Grid.Column="0" Key="Pos.Change" Classes="muted" />
+                          <TextBlock Grid.Column="1" Text="{Binding ChangeText}" FontSize="12.5" />
+                        </Grid>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+
+                  <StackPanel Grid.Column="1" Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <loc:LocalizedText Grid.Column="0" Key="Pos.Tenders" Classes="label" VerticalAlignment="Center" />
+                      <Button Grid.Column="1" Classes="secondary" Command="{Binding AddTenderCommand}" Padding="10,5">
+                        <loc:LocalizedText Key="Pos.AddTender" />
+                      </Button>
+                    </Grid>
+
+                    <ItemsControl ItemsSource="{Binding Tenders}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:TenderViewModel">
+                          <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8"
+                                  Padding="8" Margin="0,0,0,8">
+                            <StackPanel Spacing="6">
+                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <ComboBox Grid.Column="0" ItemsSource="{Binding Methods}"
+                                          SelectedItem="{Binding SelectedMethod, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                                  <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="common:PaymentMethodDto">
+                                      <TextBlock Text="{Binding Name}" />
+                                    </DataTemplate>
+                                  </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <Button Grid.Column="1" Classes="secondary" Command="{Binding RemoveCommand}"
+                                        IsVisible="{Binding CanRemove}" Padding="9,5">
+                                  <loc:LocalizedText Key="Pos.RemoveTender" />
+                                </Button>
+                              </Grid>
+                              <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                                <StackPanel Grid.Column="0" Spacing="2">
+                                  <loc:LocalizedText Key="Pos.TenderAmount" Classes="muted" />
+                                  <TextBox Text="{Binding AmountText, Mode=TwoWay}" MinHeight="32" Padding="6,4" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="2" IsVisible="{Binding IsCashDrawer}">
+                                  <loc:LocalizedText Key="Pos.CashTendered" Classes="muted" />
+                                  <TextBox Text="{Binding TenderedText, Mode=TwoWay}" MinHeight="32" Padding="6,4" />
+                                </StackPanel>
+                              </Grid>
+                              <StackPanel Spacing="2">
+                                <loc:LocalizedText Key="Pos.Reference" Classes="muted" />
+                                <TextBox Text="{Binding ReferenceText, Mode=TwoWay}" MinHeight="32" Padding="6,4" />
+                              </StackPanel>
+                            </StackPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <loc:LocalizedText Key="Pos.TenderedHint" Classes="muted" TextWrapping="Wrap" />
+                    <loc:LocalizedText Key="Pos.CreditHint" Classes="muted" TextWrapping="Wrap" />
+
+                    <Button Classes="primary" Command="{Binding SubmitSaleCommand}" IsEnabled="{Binding IsNotBusy}"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="14,11" FontSize="15">
+                      <loc:LocalizedText Key="Pos.CompleteSale" />
+                    </Button>
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+  </Grid>
+</UserControl>
