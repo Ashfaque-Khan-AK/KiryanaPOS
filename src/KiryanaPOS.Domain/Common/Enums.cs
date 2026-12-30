@@ -40,7 +40,8 @@ public enum StockMovementType
     TransferOut,
     TransferIn,
     StockCountGain,
-    StockCountLoss
+    StockCountLoss,
+    PurchaseReturnReversal
 }
 
 public enum AdjustmentType { Opening, Increase, Decrease, Damage, Expiry, Correction }
@@ -57,7 +58,7 @@ public enum PurchaseStatus { Posted, Reversed }
 
 public enum ReturnStatus { Posted, Reversed }
 
-public enum HeldSaleStatus { Held, Resumed, Voided }
+public enum HeldSaleStatus { Held, Resumed, Voided, Completed }
 
 public enum PaymentMethodKind { Cash, Card, BankTransfer, MobileWallet, Other }
 
@@ -115,6 +116,7 @@ public enum CashTransactionType
     SupplierPayment,
     SupplierRefund,
     ExpensePayment,
+    ExpenseReversal,
     PayIn,
     PayOut,
     Other

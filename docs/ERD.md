@@ -1,10 +1,10 @@
 # KiryanaPOS Entity Relationship Diagrams
 
-The ERDs are split by module for readability. **Every one of the 65 tables in `DATABASE.md` appears below**; only key attributes are shown to keep diagrams legible. Types are SQLite storage affinities: `TEXT` covers strings, GUIDs, enums, dates and 64-char hashes; `INTEGER` covers booleans, ints, longs, money (paisa), quantities (milli), cost (micro-paisa), tax basis points and UTC ticks. `Id` is a UUIDv7 GUID unless noted.
+The ERDs are split by module for readability. **Every one of the 66 tables in `DATABASE.md` appears below**; only key attributes are shown to keep diagrams legible. Types are SQLite storage affinities: `TEXT` covers strings, GUIDs, enums, dates and 64-char hashes; `INTEGER` covers booleans, ints, longs, money (paisa), quantities (milli), cost (micro-paisa), tax basis points and UTC ticks. `Id` is a UUIDv7 GUID unless noted.
 
 Common audit attributes on `AuditableEntity`/`SoftDeletableEntity` tables (`CreatedAtUtc`, `CreatedByUserId`, `UpdatedAtUtc`, `UpdatedByUserId`, `RowVersion`, and for soft-delete `IsDeleted`, `DeletedAtUtc`, `DeletedByUserId`) are omitted from the ERDs for brevity.
 
-## 1. Core, identity and localization (13 tables)
+## 1. Core, identity and localization (14 tables)
 
 ```mermaid
 erDiagram
@@ -71,6 +71,14 @@ erDiagram
         TEXT Id PK
         TEXT RoleId FK
         TEXT PermissionId FK
+    }
+    UserPermissionOverrides {
+        TEXT Id PK
+        TEXT UserId FK
+        TEXT PermissionId FK
+        INTEGER IsGranted
+        TEXT ChangedByUserId FK
+        INTEGER ChangedAtUtc
     }
     UserSessions {
         TEXT Id PK

@@ -42,3 +42,16 @@ public sealed record PartyPaymentResultDto(
     long AmountPaisa,
     long NewPartyBalancePaisa,
     DateTimeOffset PaidAtUtc);
+
+public sealed record ReversePaymentRequest(
+    string? ReferenceNumber = null,
+    string? Notes = null);
+
+public sealed record PartyPaymentReversalResultDto(
+    Guid ReversalPaymentId,
+    string DocumentNumber,
+    Guid OriginalPaymentId,
+    string OriginalDocumentNumber,
+    long AmountPaisa,
+    long NewPartyBalancePaisa,
+    DateTimeOffset ReversedAtUtc);

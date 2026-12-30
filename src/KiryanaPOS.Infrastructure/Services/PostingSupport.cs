@@ -35,12 +35,11 @@ internal static class PostingSupport
             .FirstOrDefaultAsync(cancellationToken)
             ?? throw new AppException("setup_missing", "No active branch exists for the store.", 503);
 
-        var user = await db.Users
-            .Where(item => item.StoreId == store.Id && !item.IsDeleted && item.IsActive)
-            .OrderBy(item => item.UserName == "owner" ? 0 : 1)
-            .ThenBy(item => item.UserName)
-            .FirstOrDefaultAsync(cancellationToken)
-            ?? throw new AppException("setup_missing", "No active operator exists for the store.", 503);
+        var userQuery = db.Users.Where(item => item.StoreId == store.Id && !item.IsDeleted && item.IsActive);
+        var user = db.CurrentUserId is Guid currentUserId
+            ? await userQuery.SingleOrDefaultAsync(item => item.Id == currentUserId, cancellationToken)
+            : await userQuery.OrderBy(item => item.UserName == "owner" ? 0 : 1).ThenBy(item => item.UserName).FirstOrDefaultAsync(cancellationToken);
+        if (user is null) throw new AppException("setup_missing", "No active operator exists for the store.", 503);
 
         var businessDate = BusinessTime.ToBusinessDate(DateTimeOffset.UtcNow, store.TimeZoneId);
         return new PostingContext(store, branch, user, businessDate);
@@ -138,7 +137,8 @@ internal static class PostingSupport
         Guid? sourceId,
         string? sourceNumber,
         string description,
-        IReadOnlyList<JournalDraftLine> rawLines)
+        IReadOnlyList<JournalDraftLine> rawLines,
+        Guid? reversalOfJournalEntryId = null)
     {
         var lines = rawLines.Where(line => line.DebitPaisa != 0 || line.CreditPaisa != 0).ToList();
         if (lines.Count == 0)
@@ -181,6 +181,7 @@ internal static class PostingSupport
             SourceDocumentId = sourceId,
             SourceDocumentNumber = sourceNumber,
             Status = JournalEntryStatus.Posted,
+            ReversalOfJournalEntryId = reversalOfJournalEntryId,
             TotalDebitPaisa = debitTotal,
             TotalCreditPaisa = creditTotal,
             CurrencyCode = context.Store.CurrencyCode,
@@ -263,13 +264,20 @@ internal static class PostingSupport
         Guid branchId,
         CancellationToken cancellationToken)
     {
-        return await db.CashSessions
+        var session = await db.CashSessions
             .Where(session => session.StoreId == storeId
                               && session.BranchId == branchId
                               && session.Status == CashSessionStatus.Open)
             .OrderByDescending(session => session.OpenedAtUtc)
             .FirstOrDefaultAsync(cancellationToken)
             ?? throw AppException.Validation("cash_session_required", "Open a cash drawer session before recording cash movements.");
+        if (db.CurrentUserId is Guid currentUserId && session.OpenedByUserId != currentUserId)
+        {
+            var actor = await db.Users.SingleOrDefaultAsync(user => user.Id == currentUserId, cancellationToken);
+            if (actor is null || !await PostingPermissions.IsOwnerAsync(db, actor, cancellationToken))
+                throw new AppException("cash_session_user_mismatch", "Use a cash session opened by your account.", 403);
+        }
+        return session;
     }
 
     public static async Task<long> ExpectedCashAsync(
@@ -312,5 +320,31 @@ internal static class PostingSupport
     public static bool IsLowStock(bool isStockTracked, long quantityMilli, long reorderLevelMilli)
     {
         return isStockTracked && quantityMilli <= reorderLevelMilli && (reorderLevelMilli > 0 || quantityMilli == 0);
+    }
+
+    public static List<JournalDraftLine> ReverseJournalLines(IEnumerable<JournalLine> lines, string? descriptionPrefix = "Reversal")
+    {
+        var reversed = new List<JournalDraftLine>();
+        foreach (var line in lines.OrderBy(item => item.LineNumber))
+        {
+            var prefix = descriptionPrefix ?? "Reversal";
+            var description = string.IsNullOrWhiteSpace(line.Description)
+                ? prefix
+                : $"{prefix}: {line.Description ?? string.Empty}";
+            if (description.Length > 512)
+            {
+                description = description[..512];
+            }
+
+            reversed.Add(new JournalDraftLine(
+                line.AccountId,
+                line.CreditPaisa,
+                line.DebitPaisa,
+                line.CustomerId,
+                line.SupplierId,
+                description));
+        }
+
+        return reversed;
     }
 }

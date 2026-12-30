@@ -36,6 +36,18 @@ public static class SaleCalculator
 {
     public static SaleCalculation Calculate(IReadOnlyList<SaleCalculationLine> lines, long invoiceDiscountPaisa)
     {
+        try
+        {
+            return CalculateCore(lines, invoiceDiscountPaisa);
+        }
+        catch (OverflowException)
+        {
+            throw AppException.Validation("amount_invalid", "The sale amount is too large to process.");
+        }
+    }
+
+    private static SaleCalculation CalculateCore(IReadOnlyList<SaleCalculationLine> lines, long invoiceDiscountPaisa)
+    {
         ArgumentNullException.ThrowIfNull(lines);
 
         if (lines.Count == 0)

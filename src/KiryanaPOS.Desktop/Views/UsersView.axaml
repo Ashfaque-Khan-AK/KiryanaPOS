@@ -1,0 +1,88 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:KiryanaPOS.Desktop.ViewModels"
+             xmlns:setup="using:KiryanaPOS.Contracts.Setup"
+             xmlns:loc="using:KiryanaPOS.Desktop.Localization"
+             xmlns:views="using:KiryanaPOS.Desktop.Views"
+             x:Class="KiryanaPOS.Desktop.Views.UsersView"
+             x:DataType="vm:UsersViewModel">
+  <Grid RowDefinitions="Auto,*" RowSpacing="14">
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+      <loc:LocalizedText Key="Users.Title" Classes="pageTitle" />
+      <Button Grid.Column="1" Classes="secondary" Command="{Binding RefreshCommand}">
+        <loc:LocalizedText Key="Common.Refresh" />
+      </Button>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="0.8*,1.2*" ColumnSpacing="14">
+      <Border Grid.Column="0" Classes="card">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="10">
+          <loc:LocalizedText Key="Users.Cashiers" Classes="sectionTitle" />
+          <StackPanel Grid.Row="1" Spacing="7">
+            <TextBox Text="{Binding NewUserName}" />
+            <TextBox Text="{Binding NewFullName}" />
+            <TextBox Text="{Binding NewPassword}" PasswordChar="●" />
+            <Button Classes="primary" Command="{Binding CreateCashierCommand}">
+              <loc:LocalizedText Key="Users.CreateCashier" />
+            </Button>
+          </StackPanel>
+          <ListBox Grid.Row="2" ItemsSource="{Binding Users}" SelectedItem="{Binding SelectedUser, Mode=TwoWay}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="setup:ManagedUserDto">
+                <StackPanel Spacing="2" Margin="4">
+                  <TextBlock Text="{Binding FullName}" FontWeight="SemiBold" />
+                  <TextBlock Text="{Binding UserName}" Classes="muted" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+      <Border Grid.Column="1" Classes="card">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="10">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <TextBlock Text="{Binding SelectedUser.FullName}" Classes="sectionTitle" />
+            <Button Classes="secondary" Command="{Binding ToggleActiveCommand}" IsVisible="{Binding SelectedUser.IsActive}">
+              <loc:LocalizedText Key="Users.Deactivate" />
+            </Button>
+            <Button Classes="secondary" Command="{Binding ToggleActiveCommand}" IsVisible="{Binding IsSelectedUserInactive}">
+              <loc:LocalizedText Key="Users.Activate" />
+            </Button>
+          </StackPanel>
+          <StackPanel Grid.Row="1" Spacing="8" IsVisible="{Binding IsSelectedUserCashier}">
+            <loc:LocalizedText Key="Users.Permissions" Classes="muted" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBox Text="{Binding ResetPasswordText}" PasswordChar="●" />
+              <Button Grid.Column="1" Classes="secondary" Command="{Binding ResetPasswordCommand}">
+                <loc:LocalizedText Key="Users.ResetPassword" />
+              </Button>
+            </Grid>
+            <StackPanel Spacing="4">
+              <loc:LocalizedText Key="Users.DiscountLimit" Classes="label" />
+              <TextBox Text="{Binding DiscountLimitText, Mode=TwoWay}" MaxLength="3" />
+              <loc:LocalizedText Key="Users.DiscountLimitHelp" Classes="muted" FontSize="11" />
+            </StackPanel>
+          </StackPanel>
+          <ScrollViewer Grid.Row="2">
+            <StackPanel Spacing="6" IsVisible="{Binding IsSelectedUserCashier}">
+              <ItemsControl ItemsSource="{Binding Permissions}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:CashierPermissionOption">
+                    <CheckBox IsChecked="{Binding IsGranted}">
+                      <StackPanel Spacing="1">
+                        <TextBlock Text="{Binding Permission.Name}" />
+                        <TextBlock Text="{Binding Permission.Code}" Classes="muted" FontSize="11" />
+                      </StackPanel>
+                    </CheckBox>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <Button Classes="primary" Command="{Binding SavePermissionsCommand}">
+                <loc:LocalizedText Key="Users.SavePermissions" />
+              </Button>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>

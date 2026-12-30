@@ -175,7 +175,7 @@ public static class Formatters
     {
         var product = (Int128)quantityMilli * unitPricePaisa;
         var rounded = (product + 500) / 1000;
-        return checked((long)rounded);
+        return rounded > long.MaxValue ? long.MaxValue : (long)rounded;
     }
 
     public static string BuildReceiptText(

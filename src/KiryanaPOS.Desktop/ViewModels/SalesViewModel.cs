@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.Net;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KiryanaPOS.Contracts.Common;
@@ -168,7 +170,13 @@ public partial class SalesViewModel : PageViewModel
     private bool _canReturn;
 
     [ObservableProperty]
+    private bool _canReverse;
+
+    [ObservableProperty]
     private bool _hasReturnLines;
+
+    [ObservableProperty]
+    private bool _isCustomerSale;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNoPayments))]
@@ -236,6 +244,73 @@ public partial class SalesViewModel : PageViewModel
 
     [RelayCommand]
     private Task RefreshAsync() => LoadAsync();
+
+    [RelayCommand]
+    private Task PrintReceiptAsync() => RunAsync(async () =>
+    {
+        if (_detail is null) return;
+        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "KiryanaPOS", "Receipts");
+        Directory.CreateDirectory(directory);
+        var safeName = string.Concat(_detail.DocumentNumber.Select(character => char.IsLetterOrDigit(character) || character is '-' or '_' ? character : '_'));
+        var path = Path.Combine(directory, $"{safeName}.html");
+        await File.WriteAllTextAsync(path, BuildReceiptHtml(_detail));
+        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        ShowStatusKey("Sales.ReceiptOpened", path);
+    });
+
+    private static string BuildReceiptHtml(SaleDetailDto sale)
+    {
+        static string E(string? value) => WebUtility.HtmlEncode(value ?? string.Empty);
+        var rows = string.Join(Environment.NewLine, sale.Items.Select(item =>
+            $"<tr><td>{E(item.ProductName)}</td><td>{E(Formatters.QuantityWithUnit(item.QuantityMilli, item.UnitName))}</td><td>{E(Formatters.Money(item.UnitPricePaisa))}</td><td>{E(Formatters.Money(item.LineTotalPaisa))}</td></tr>"));
+        var payments = string.Join(Environment.NewLine, sale.Payments.Select(payment =>
+            $"<tr><td>{E(payment.MethodName)}</td><td>{E(Formatters.Money(payment.AmountPaisa))}</td><td>{E(payment.ReferenceNumber)}</td></tr>"));
+        return "<!doctype html><html><head><meta charset=\"utf-8\"><title>" + E(sale.DocumentNumber)
+            + "</title><style>@page { size: 80mm auto; margin: 4mm } body { width: 72mm; margin: auto; font: 12px Arial,sans-serif; color: #111 } h1 { text-align: center; font-size: 18px; margin: 4px } p { margin: 4px 0 } table { width: 100%; border-collapse: collapse; margin: 8px 0 } th,td { padding: 4px 2px; border-bottom: 1px dashed #aaa; text-align: left; vertical-align: top } th { font-size: 10px } .total { font-weight: bold; font-size: 15px } .center { text-align: center }</style></head><body>"
+            + "<h1>KiryanaPOS</h1><p class=\"center\">Sales receipt</p><p><b>Invoice:</b> " + E(sale.DocumentNumber)
+            + "<br><b>Date:</b> " + E(Formatters.DateTime(sale.SaleDateUtc)) + "<br><b>Customer:</b> " + E(DisplayText.Customer(sale.CustomerName))
+            + "<br><b>Cashier:</b> " + E(sale.SoldByName) + "</p><table><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead><tbody>"
+            + rows + "</tbody></table><p>Subtotal: " + E(Formatters.Money(sale.SubtotalPaisa)) + "<br>Line discount: "
+            + E(Formatters.Money(sale.LineDiscountTotalPaisa)) + "<br>Invoice discount: " + E(Formatters.Money(sale.InvoiceDiscountPaisa))
+            + "<br>Tax: " + E(Formatters.Money(sale.TaxTotalPaisa)) + "</p><p class=\"total\">TOTAL: " + E(Formatters.Money(sale.GrandTotalPaisa))
+            + "</p><p>Paid: " + E(Formatters.Money(sale.PaidTotalPaisa)) + "<br>Credit: " + E(Formatters.Money(sale.CreditPaisa))
+            + "<br>Change: " + E(Formatters.Money(sale.ChangePaisa)) + "</p><table><thead><tr><th>Payment</th><th>Amount</th><th>Reference</th></tr></thead><tbody>"
+            + payments + "</tbody></table><p class=\"center\">Thank you</p><script>window.addEventListener('load',()=>window.print());</script></body></html>";
+    }
+
+    [RelayCommand]
+    private Task ReverseSaleAsync() => RunAsync(async () =>
+    {
+        if (_detail is null || !CanReverse) return;
+        if (SelectedRefundOption is null)
+        {
+            ShowErrorKey("Validation.RefundMethodRequired");
+            return;
+        }
+        var saleId = _detail.Id;
+        var result = await Api.ReverseSaleAsync(saleId, new ReverseSaleRequest(
+            string.IsNullOrWhiteSpace(ReturnReason) ? "Full sale reversal" : ReturnReason.Trim(),
+            SelectedRefundOption.MethodId,
+            string.IsNullOrWhiteSpace(RefundReference) ? null : RefundReference.Trim(),
+            string.IsNullOrWhiteSpace(ReturnNotes) ? null : ReturnNotes.Trim()));
+        LastReturnDocument = result.DocumentNumber;
+        LastReturnOriginal = result.OriginalSaleNumber;
+        LastReturnTotal = Formatters.Money(result.GrandTotalPaisa);
+        LastReturnRefunded = Formatters.Money(result.RefundedPaisa);
+        LastReturnCredit = Formatters.Money(result.CreditPaisa);
+        LastReturnRestored = Formatters.Money(result.InventoryCostRestoredPaisa);
+        LastReturnCustomer = DisplayText.Customer(result.CustomerName);
+        HasLastReturn = true;
+        ReturnReason = string.Empty;
+        ReturnNotes = string.Empty;
+        RefundReference = string.Empty;
+        _sales = await Api.GetSalesAsync();
+        ProjectSales();
+        SelectSaleRow(saleId);
+        await LoadSaleDetailCoreAsync(saleId);
+        NotifyDataChanged();
+        ShowStatusKey("Sales.Reversed", result.OriginalSaleNumber, result.DocumentNumber);
+    });
 
     [RelayCommand]
     private async Task SubmitReturnAsync()
@@ -376,7 +451,9 @@ public partial class SalesViewModel : PageViewModel
         _detail = null;
         HasSaleDetail = false;
         CanReturn = false;
+        CanReverse = false;
         HasReturnLines = false;
+        IsCustomerSale = false;
         DetailItems.Clear();
         DetailPayments.Clear();
         ReturnLines.Clear();
@@ -398,6 +475,7 @@ public partial class SalesViewModel : PageViewModel
         var previousWasCredit = SelectedRefundOption?.IsCredit ?? true;
 
         HasSaleDetail = true;
+        IsCustomerSale = detail.CustomerId is not null;
         DetailDocument = detail.DocumentNumber;
         DetailDate = Formatters.DateTime(detail.SaleDateUtc);
         DetailCustomer = DisplayText.Customer(detail.CustomerName);
@@ -472,5 +550,6 @@ public partial class SalesViewModel : PageViewModel
         HasPayments = DetailPayments.Count > 0;
         HasReturnLines = ReturnLines.Count > 0;
         CanReturn = string.Equals(detail.Status, "Posted", StringComparison.OrdinalIgnoreCase) && HasReturnLines;
+        CanReverse = CanReturn;
     }
 }

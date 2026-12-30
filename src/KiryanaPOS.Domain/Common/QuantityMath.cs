@@ -27,4 +27,14 @@ public static class QuantityMath
 
         return MoneyMath.RoundDivide((Int128)quantityMilli * conversionNumerator, conversionDenominator);
     }
+
+    /// <summary>Calculates a three-decimal quantity from an entered amount and price per unit.</summary>
+    public static long ToQuantityMilliFromAmount(long amountPaisa, long unitPricePaisa)
+    {
+        if (amountPaisa < 0)
+            throw new ArgumentOutOfRangeException(nameof(amountPaisa), "Amount cannot be negative.");
+        if (unitPricePaisa <= 0)
+            throw new ArgumentOutOfRangeException(nameof(unitPricePaisa), "Unit price must be positive.");
+        return MoneyMath.RoundDivide((Int128)amountPaisa * MilliUnitsPerUnit, unitPricePaisa);
+    }
 }

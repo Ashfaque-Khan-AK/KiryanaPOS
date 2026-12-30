@@ -73,6 +73,12 @@ internal sealed class PosTestHost : IAsyncDisposable
         return await action(new PurchasingService(context, new NumberSequenceAllocator(context)));
     }
 
+    public async Task<TResult> InventoryAsync<TResult>(Func<IInventoryService, Task<TResult>> action)
+    {
+        await using var context = CreateContext();
+        return await action(new InventoryService(context, new NumberSequenceAllocator(context)));
+    }
+
     public async Task<TResult> CashAsync<TResult>(Func<ICashService, Task<TResult>> action)
     {
         await using var context = CreateContext();

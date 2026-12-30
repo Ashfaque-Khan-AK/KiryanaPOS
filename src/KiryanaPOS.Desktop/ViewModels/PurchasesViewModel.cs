@@ -37,20 +37,41 @@ public sealed record PurchasePaymentRow(
     string ReferenceText,
     string TimeText);
 
+public sealed partial class PurchaseReturnLineDraft : ObservableObject
+{
+    public PurchaseReturnLineDraft(PurchaseDetailItemDto item)
+    {
+        PurchaseItemId = item.Id;
+        ProductName = item.ProductName;
+        UnitName = item.UnitName;
+        ReturnableQuantityMilli = item.ReturnableQuantityMilli;
+        ReturnableText = Formatters.QuantityWithUnit(item.ReturnableQuantityMilli, item.UnitName);
+    }
+    public Guid PurchaseItemId { get; }
+    public string ProductName { get; }
+    public string UnitName { get; }
+    public long ReturnableQuantityMilli { get; }
+    public string ReturnableText { get; }
+    [ObservableProperty] private string _quantityText = "0";
+}
+
 public sealed partial class PurchaseLineDraft : ObservableObject
 {
     private readonly Action<PurchaseLineDraft> _remove;
 
     public PurchaseLineDraft(
         Guid productId,
+        Guid productUnitId,
         string productName,
         string unitName,
         long quantityMilli,
         long unitCostPaisa,
         long lineDiscountPaisa,
+        int taxRateBasisPoints,
         Action<PurchaseLineDraft> remove)
     {
         ProductId = productId;
+        ProductUnitId = productUnitId;
         ProductName = productName;
         UnitName = unitName;
         QuantityMilli = quantityMilli;
@@ -58,11 +79,16 @@ public sealed partial class PurchaseLineDraft : ObservableObject
         LineDiscountPaisa = lineDiscountPaisa;
         _remove = remove;
         GrossPaisa = Formatters.QuantityTimesPrice(quantityMilli, unitCostPaisa);
+        var net = GrossPaisa - lineDiscountPaisa;
+        TaxRateBasisPoints = taxRateBasisPoints;
+        TaxPaisa = (long)(((Int128)net * taxRateBasisPoints + 5000) / 10000);
         DetailsText = $"{Formatters.QuantityWithUnit(quantityMilli, unitName)} x {Formatters.Money(unitCostPaisa)} - {Formatters.Money(lineDiscountPaisa)}";
-        LineTotalText = Formatters.Money(GrossPaisa - lineDiscountPaisa);
+        LineTotalText = Formatters.Money(net + TaxPaisa);
     }
 
     public Guid ProductId { get; }
+
+    public Guid ProductUnitId { get; }
 
     public string ProductName { get; }
 
@@ -73,6 +99,10 @@ public sealed partial class PurchaseLineDraft : ObservableObject
     public long UnitCostPaisa { get; }
 
     public long LineDiscountPaisa { get; }
+
+    public int TaxRateBasisPoints { get; }
+
+    public long TaxPaisa { get; }
 
     public long GrossPaisa { get; }
 
@@ -88,6 +118,7 @@ public partial class PurchasesViewModel : PageViewModel
 {
     private IReadOnlyList<PurchaseListItemDto> _purchases = [];
     private PurchaseDetailDto? _detail;
+    private readonly Dictionary<Guid, IReadOnlyList<ProductUnitAdminDto>> _productUnits = [];
     private bool _suppressSelection;
 
     public PurchasesViewModel(ApiClient api)
@@ -103,6 +134,8 @@ public partial class PurchasesViewModel : PageViewModel
 
     public ObservableCollection<ProductDto> Products { get; } = [];
 
+    public ObservableCollection<ProductUnitAdminDto> LineUnits { get; } = [];
+
     public ObservableCollection<PaymentMethodDto> PaymentMethods { get; } = [];
 
     public ObservableCollection<PurchaseLineDraft> DraftLines { get; } = [];
@@ -110,6 +143,8 @@ public partial class PurchasesViewModel : PageViewModel
     public ObservableCollection<PurchaseDetailItemRow> DetailItems { get; } = [];
 
     public ObservableCollection<PurchasePaymentRow> DetailPayments { get; } = [];
+
+    public ObservableCollection<PurchaseReturnLineDraft> ReturnLines { get; } = [];
 
     [ObservableProperty]
     private string _searchText = string.Empty;
@@ -150,10 +185,29 @@ public partial class PurchasesViewModel : PageViewModel
 
     partial void OnSelectedLineProductChanged(ProductDto? value)
     {
-        if (value is not null && string.IsNullOrWhiteSpace(LineUnitCostText))
+        LineUnits.Clear();
+        if (value is not null && _productUnits.TryGetValue(value.Id, out var units))
         {
-            LineUnitCostText = Formatters.InputMoney(value.AverageCostPaisa);
+            foreach (var unit in units) LineUnits.Add(unit);
+            SelectedLineUnit = units.FirstOrDefault(item => item.IsDefaultPurchaseUnit) ?? units.FirstOrDefault();
         }
+        else SelectedLineUnit = null;
+        UpdatePurchaseUnitCost();
+    }
+
+    [ObservableProperty]
+    private ProductUnitAdminDto? _selectedLineUnit;
+
+    partial void OnSelectedLineUnitChanged(ProductUnitAdminDto? value) => UpdatePurchaseUnitCost();
+
+    private void UpdatePurchaseUnitCost()
+    {
+        if (SelectedLineProduct is { } product && SelectedLineUnit is { } unit)
+        {
+            var numerator = (Int128)product.AverageCostPaisa * unit.ConversionNumerator;
+            LineUnitCostText = Formatters.InputMoney((long)((numerator + unit.ConversionDenominator / 2) / unit.ConversionDenominator));
+        }
+        else if (SelectedLineProduct is { } fallbackProduct) LineUnitCostText = Formatters.InputMoney(fallbackProduct.AverageCostPaisa);
     }
 
     [ObservableProperty]
@@ -196,6 +250,14 @@ public partial class PurchasesViewModel : PageViewModel
 
     [ObservableProperty]
     private bool _hasPurchaseDetail;
+
+    [ObservableProperty] private bool _canReturnPurchase;
+
+    [ObservableProperty] private string _purchaseReturnReason = string.Empty;
+
+    [ObservableProperty] private string _purchaseReturnNotes = string.Empty;
+
+    [ObservableProperty] private string _lastPurchaseReturn = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNoPayments))]
@@ -262,6 +324,40 @@ public partial class PurchasesViewModel : PageViewModel
     private Task RefreshAsync() => LoadAsync();
 
     [RelayCommand]
+    private Task SubmitPurchaseReturnAsync() => RunAsync(async () =>
+    {
+        if (_detail is null || !CanReturnPurchase) return;
+        var selected = new List<PurchaseReturnLineRequest>();
+        foreach (var line in ReturnLines)
+        {
+            if (!Formatters.TryParseQuantity(line.QuantityText, out var quantity) || quantity < 0 || quantity > line.ReturnableQuantityMilli)
+            {
+                ShowErrorKey("Purchases.ReturnQuantityInvalid", line.ProductName, line.ReturnableText);
+                return;
+            }
+            if (quantity > 0) selected.Add(new PurchaseReturnLineRequest(line.PurchaseItemId, quantity));
+        }
+        if (selected.Count == 0)
+        {
+            ShowErrorKey("Purchases.ReturnNothingSelected");
+            return;
+        }
+        var purchaseId = _detail.Id;
+        var result = await Api.CreatePurchaseReturnAsync(purchaseId, new CreatePurchaseReturnRequest(purchaseId, selected,
+            string.IsNullOrWhiteSpace(PurchaseReturnReason) ? "Supplier goods return" : PurchaseReturnReason.Trim(),
+            string.IsNullOrWhiteSpace(PurchaseReturnNotes) ? null : PurchaseReturnNotes.Trim()));
+        LastPurchaseReturn = $"{result.DocumentNumber} · {Formatters.Money(result.GrandTotalPaisa)}";
+        PurchaseReturnReason = string.Empty;
+        PurchaseReturnNotes = string.Empty;
+        _purchases = await Api.GetPurchasesAsync();
+        ProjectPurchases();
+        SelectPurchaseRow(purchaseId);
+        await LoadPurchaseDetailCoreAsync(purchaseId);
+        NotifyDataChanged();
+        ShowStatusKey("Purchases.ReturnPosted", result.DocumentNumber, Formatters.Money(result.GrandTotalPaisa));
+    });
+
+    [RelayCommand]
     private void NewPurchase()
     {
         ClearMessages();
@@ -283,6 +379,12 @@ public partial class PurchasesViewModel : PageViewModel
         if (SelectedLineProduct is null)
         {
             ShowErrorKey("Validation.ProductRequired");
+            return;
+        }
+
+        if (SelectedLineUnit is null)
+        {
+            ShowErrorKey("Purchases.UnitRequired");
             return;
         }
 
@@ -314,11 +416,13 @@ public partial class PurchasesViewModel : PageViewModel
 
         DraftLines.Add(new PurchaseLineDraft(
             SelectedLineProduct.Id,
+            SelectedLineUnit.Id,
             SelectedLineProduct.Name,
-            SelectedLineProduct.UnitName,
+            SelectedLineUnit.UnitName,
             quantity,
             unitCost,
             discount,
+            SelectedLineProduct.TaxRateBasisPoints,
             RemoveDraftLine));
         ClearMessages();
         LineQuantityText = "1";
@@ -353,6 +457,13 @@ public partial class PurchasesViewModel : PageViewModel
             return;
         }
 
+        var discountedGoods = DraftLines.Sum(item => item.GrossPaisa - item.LineDiscountPaisa);
+        if (invoiceDiscount > discountedGoods)
+        {
+            ShowErrorKey("Error.discount_invalid");
+            return;
+        }
+
         var paidText = string.IsNullOrWhiteSpace(PaidAmountText) ? "0" : PaidAmountText;
         if (!Formatters.TryParseMoney(paidText, out var paidAmount))
         {
@@ -368,7 +479,7 @@ public partial class PurchasesViewModel : PageViewModel
 
         var supplierId = SelectedSupplier.Id;
         var lines = DraftLines
-            .Select(item => new PurchaseLineRequest(item.ProductId, null, item.QuantityMilli, item.UnitCostPaisa, item.LineDiscountPaisa))
+            .Select(item => new PurchaseLineRequest(item.ProductId, item.ProductUnitId, item.QuantityMilli, item.UnitCostPaisa, item.LineDiscountPaisa))
             .ToList();
         var payments = paidAmount > 0
             ? new List<TenderRequest>
@@ -435,6 +546,9 @@ public partial class PurchasesViewModel : PageViewModel
         {
             Products.Add(product);
         }
+
+        _productUnits.Clear();
+        foreach (var product in Products) _productUnits[product.Id] = await Api.GetProductUnitsAsync(product.Id);
 
         SelectedLineProduct = Products.FirstOrDefault(item => item.Id == productId);
 
@@ -524,6 +638,7 @@ public partial class PurchasesViewModel : PageViewModel
         DetailNotes = string.IsNullOrWhiteSpace(detail.Notes) ? "-" : detail.Notes;
 
         DetailItems.Clear();
+        ReturnLines.Clear();
         foreach (var item in detail.Items)
         {
             DetailItems.Add(new PurchaseDetailItemRow(
@@ -533,6 +648,7 @@ public partial class PurchasesViewModel : PageViewModel
                 Formatters.Money(item.LineDiscountPaisa),
                 Formatters.Money(item.TaxPaisa),
                 Formatters.Money(item.LineTotalPaisa)));
+            if (item.ReturnableQuantityMilli > 0) ReturnLines.Add(new PurchaseReturnLineDraft(item));
         }
 
         DetailPayments.Clear();
@@ -547,14 +663,17 @@ public partial class PurchasesViewModel : PageViewModel
         }
 
         HasPayments = DetailPayments.Count > 0;
+        CanReturnPurchase = string.Equals(detail.Status, "Posted", StringComparison.OrdinalIgnoreCase) && ReturnLines.Count > 0;
     }
 
     private void ClearDetail()
     {
         _detail = null;
         HasPurchaseDetail = false;
+        CanReturnPurchase = false;
         HasPayments = false;
         DetailItems.Clear();
+        ReturnLines.Clear();
         DetailPayments.Clear();
     }
 
@@ -589,10 +708,12 @@ public partial class PurchasesViewModel : PageViewModel
     {
         long gross = 0;
         long lineDiscounts = 0;
+        long tax = 0;
         foreach (var line in DraftLines)
         {
             gross += line.GrossPaisa;
             lineDiscounts += line.LineDiscountPaisa;
+            tax += line.TaxPaisa;
         }
 
         var invoiceDiscount = 0L;
@@ -602,7 +723,7 @@ public partial class PurchasesViewModel : PageViewModel
         }
 
         var totalDiscount = lineDiscounts + invoiceDiscount;
-        var total = Math.Max(0, gross - totalDiscount);
+        var total = Math.Max(0, gross - totalDiscount + tax);
         PreviewGross = Formatters.Money(gross);
         PreviewDiscounts = Formatters.Money(totalDiscount);
         PreviewTotal = Formatters.Money(total);

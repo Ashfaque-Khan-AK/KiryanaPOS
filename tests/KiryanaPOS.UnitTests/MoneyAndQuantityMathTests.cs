@@ -82,4 +82,18 @@ public sealed class MoneyAndQuantityMathTests
         Assert.Throws<ArgumentOutOfRangeException>(() => QuantityMath.ToBaseQuantityMilli(1_000, 0, 1));
         Assert.Throws<ArgumentOutOfRangeException>(() => QuantityMath.ToBaseQuantityMilli(1_000, 1, 0));
     }
+
+    [Theory]
+    [InlineData(10_000, 20_000, 500)] // Rs 100 at Rs 200/kg = 0.5 kg
+    [InlineData(5_000, 20_000, 250)]  // Rs 50 at Rs 200/kg = 0.25 kg
+    [InlineData(1, 3, 333)]           // precision is rounded to a milli-unit
+    public void Entered_amount_converts_to_quantity_with_integer_rounding(long amountPaisa, long unitPricePaisa, long expectedMilli) =>
+        Assert.Equal(expectedMilli, QuantityMath.ToQuantityMilliFromAmount(amountPaisa, unitPricePaisa));
+
+    [Fact]
+    public void Amount_to_quantity_rejects_negative_amount_and_zero_price()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => QuantityMath.ToQuantityMilliFromAmount(-1, 100));
+        Assert.Throws<ArgumentOutOfRangeException>(() => QuantityMath.ToQuantityMilliFromAmount(100, 0));
+    }
 }

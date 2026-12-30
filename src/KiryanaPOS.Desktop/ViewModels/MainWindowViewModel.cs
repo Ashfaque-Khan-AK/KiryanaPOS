@@ -13,6 +13,7 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly ApiClient _api;
     private readonly Dictionary<string, PageViewModel> _pages = new(StringComparer.Ordinal);
     private BootstrapDto? _bootstrap;
+    private bool _hasAppliedStoreLanguage;
 
     [ObservableProperty]
     private LanguageOption _selectedLanguage;
@@ -37,6 +38,70 @@ public partial class MainWindowViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _cashSessionOpen;
+
+    [ObservableProperty]
+    private bool _isAuthenticated;
+
+    [ObservableProperty]
+    private bool _isAuthenticationScreenVisible = true;
+
+    [ObservableProperty]
+    private bool _isSetupRequired;
+
+    [ObservableProperty]
+    private bool _isAuthenticationBusy;
+
+    [ObservableProperty]
+    private string _authUserName = "owner";
+
+    [ObservableProperty]
+    private string _authFullName = string.Empty;
+
+    [ObservableProperty]
+    private string _authPassword = string.Empty;
+
+    [ObservableProperty]
+    private string _authError = string.Empty;
+
+    [ObservableProperty]
+    private string _signedInName = string.Empty;
+
+    [ObservableProperty]
+    private string _signedInRole = string.Empty;
+
+    [ObservableProperty]
+    private bool _isPasswordChangeVisible;
+
+    [ObservableProperty]
+    private string _currentPassword = string.Empty;
+
+    [ObservableProperty]
+    private string _newPassword = string.Empty;
+
+    [ObservableProperty]
+    private string _passwordChangeError = string.Empty;
+
+    public string AuthTitle => LocalizationManager.Instance.Get(IsSetupRequired ? "Auth.TitleSetup" : "Auth.TitleLogin");
+
+    public string AuthActionLabel => LocalizationManager.Instance.Get(IsSetupRequired ? "Auth.SetupButton" : "Auth.LoginButton");
+
+    public string SignOutLabel => LocalizationManager.Instance.Get("Auth.SignOut");
+
+    public string AuthUserNameLabel => LocalizationManager.Instance.Get("Auth.UserName");
+
+    public string AuthFullNameLabel => LocalizationManager.Instance.Get("Auth.FullName");
+
+    public string AuthPasswordLabel => LocalizationManager.Instance.Get("Auth.Password");
+
+    public string AuthFirstRunNote => LocalizationManager.Instance.Get("Auth.FirstRunNote");
+
+    public string ChangePasswordLabel => LocalizationManager.Instance.Get("Auth.ChangePassword");
+
+    public string CurrentPasswordLabel => LocalizationManager.Instance.Get("Auth.CurrentPassword");
+
+    public string NewPasswordLabel => LocalizationManager.Instance.Get("Auth.NewPassword");
+
+    public string CancelLabel => LocalizationManager.Instance.Get("Common.Cancel");
 
     [ObservableProperty]
     private bool _hasConnectionError;
@@ -72,7 +137,7 @@ public partial class MainWindowViewModel : ObservableObject
         localization.LanguageChanged += OnLanguageChanged;
         _selectedNavigationItem = NavigationItems[0];
         CurrentPage = GetOrCreatePage(_selectedNavigationItem);
-        _ = ActivateAsync(_selectedNavigationItem);
+        _ = InitializeAuthenticationAsync();
     }
 
     public ObservableCollection<LanguageOption> Languages { get; }
@@ -130,6 +195,9 @@ public partial class MainWindowViewModel : ObservableObject
             "NavParties" => new PartiesViewModel(_api),
             "NavCash" => new CashViewModel(_api),
             "NavReports" => new ReportsViewModel(_api),
+            "NavSettings" => new SettingsViewModel(_api),
+            "NavInventory" => new InventoryViewModel(_api),
+            "NavUsers" => new UsersViewModel(_api),
             _ => new DashboardViewModel(_api)
         };
         page.DataChanged += OnPageDataChanged;
@@ -144,9 +212,130 @@ public partial class MainWindowViewModel : ObservableObject
 
     private async Task ActivateAsync(NavigationItem item)
     {
+        if (!IsAuthenticated) return;
         var page = GetOrCreatePage(item);
         CurrentPage = page;
         await Task.WhenAll(page.LoadAsync(), RefreshShellAsync());
+    }
+
+    [RelayCommand]
+    private async Task AuthenticateAsync()
+    {
+        if (IsAuthenticationBusy) return;
+        IsAuthenticationBusy = true;
+        AuthError = string.Empty;
+        try
+        {
+            if (IsSetupRequired)
+            {
+                await _api.SetupOwnerAsync(new KiryanaPOS.Contracts.Setup.OwnerSetupRequest(AuthUserName, AuthFullName, AuthPassword));
+            }
+            var login = await _api.LoginAsync(new KiryanaPOS.Contracts.Setup.LoginRequest(AuthUserName, AuthPassword));
+            _api.SetAccessToken(login.AccessToken);
+            SignedInName = login.FullName;
+            SignedInRole = login.Role;
+            if (login.Role == "Owner")
+            {
+                if (NavigationItems.All(x => x.Key != "NavUsers")) NavigationItems.Add(new NavigationItem("NavUsers", "🔐"));
+                if (NavigationItems.All(x => x.Key != "NavSettings")) NavigationItems.Add(new NavigationItem("NavSettings", "⚙"));
+                if (NavigationItems.All(x => x.Key != "NavInventory")) NavigationItems.Add(new NavigationItem("NavInventory", "📦"));
+            }
+            if (login.Role != "Owner")
+            {
+                foreach (var key in new[] { "NavDashboard", "NavPurchases", "NavSales", "NavParties", "NavReports" })
+                {
+                    var item = NavigationItems.SingleOrDefault(x => x.Key == key);
+                    if (item is not null) NavigationItems.Remove(item);
+                }
+                SelectedNavigationItem = NavigationItems.Single(x => x.Key == "NavPos");
+            }
+            IsAuthenticated = true;
+            IsAuthenticationScreenVisible = false;
+            AuthPassword = string.Empty;
+            await ActivateAsync(SelectedNavigationItem ?? NavigationItems[0]);
+        }
+        catch (Exception exception)
+        {
+            AuthError = DisplayText.Error(exception);
+        }
+        finally
+        {
+            IsAuthenticationBusy = false;
+            OnPropertyChanged(nameof(AuthTitle));
+            OnPropertyChanged(nameof(AuthActionLabel));
+        }
+    }
+
+    [RelayCommand]
+    private async Task SignOutAsync()
+    {
+        try { await _api.LogoutAsync(); }
+        catch (PosApiException) { }
+        _api.SetAccessToken(null);
+        IsAuthenticated = false;
+        SignedInRole = string.Empty;
+        NavigationItems.Clear();
+        NavigationItems.Add(new NavigationItem("NavDashboard", "▦"));
+        NavigationItems.Add(new NavigationItem("NavPos", "🛒"));
+        NavigationItems.Add(new NavigationItem("NavProducts", "📦"));
+        NavigationItems.Add(new NavigationItem("NavPurchases", "🚚"));
+        NavigationItems.Add(new NavigationItem("NavSales", "🧾"));
+        NavigationItems.Add(new NavigationItem("NavParties", "👥"));
+        NavigationItems.Add(new NavigationItem("NavCash", "💵"));
+        NavigationItems.Add(new NavigationItem("NavReports", "📊"));
+        SelectedNavigationItem = NavigationItems[0];
+        IsAuthenticationScreenVisible = true;
+        AuthPassword = string.Empty;
+        AuthError = string.Empty;
+    }
+
+    [RelayCommand]
+    private void ShowPasswordChange() => IsPasswordChangeVisible = true;
+
+    [RelayCommand]
+    private void CancelPasswordChange()
+    {
+        IsPasswordChangeVisible = false;
+        CurrentPassword = string.Empty;
+        NewPassword = string.Empty;
+        PasswordChangeError = string.Empty;
+    }
+
+    [RelayCommand]
+    private async Task ChangePasswordAsync()
+    {
+        PasswordChangeError = string.Empty;
+        try
+        {
+            await _api.ChangePasswordAsync(new KiryanaPOS.Contracts.Setup.ChangePasswordRequest(CurrentPassword, NewPassword));
+            var login = await _api.LoginAsync(new KiryanaPOS.Contracts.Setup.LoginRequest(AuthUserName, NewPassword));
+            _api.SetAccessToken(login.AccessToken);
+            IsPasswordChangeVisible = false;
+            CurrentPassword = string.Empty;
+            NewPassword = string.Empty;
+        }
+        catch (Exception exception)
+        {
+            PasswordChangeError = DisplayText.Error(exception);
+        }
+    }
+
+    private async Task InitializeAuthenticationAsync()
+    {
+        try
+        {
+            var status = await _api.GetAuthSetupStatusAsync();
+            IsSetupRequired = status.IsOwnerSetupRequired;
+            HasConnectionError = false;
+        }
+        catch (Exception exception)
+        {
+            HasConnectionError = true;
+            ConnectionError = DisplayText.Error(exception);
+            AuthError = ConnectionError;
+        }
+        OnPropertyChanged(nameof(AuthTitle));
+        OnPropertyChanged(nameof(AuthActionLabel));
     }
 
     private async Task RefreshShellAsync()
@@ -154,6 +343,13 @@ public partial class MainWindowViewModel : ObservableObject
         try
         {
             _bootstrap = await _api.GetBootstrapAsync();
+            if (!_hasAppliedStoreLanguage)
+            {
+                var storeLanguage = Languages.FirstOrDefault(language => language.Code == _bootstrap.Store.DefaultLanguageCode);
+                if (storeLanguage is not null && SelectedLanguage.Code != storeLanguage.Code)
+                    LocalizationManager.Instance.SetLanguage(storeLanguage.Code);
+                _hasAppliedStoreLanguage = true;
+            }
             HasConnectionError = false;
             ConnectionError = string.Empty;
             StoreName = $"{_bootstrap.Store.StoreName} · {_bootstrap.Store.BranchName}";
@@ -173,12 +369,25 @@ public partial class MainWindowViewModel : ObservableObject
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         FlowDirection = LocalizationManager.Instance.FlowDirection;
+        var activeLanguage = LocalizationManager.Instance.CurrentLanguage;
+        if (SelectedLanguage.Code != activeLanguage.Code) SelectedLanguage = activeLanguage;
         OnPropertyChanged(nameof(AppTitle));
         OnPropertyChanged(nameof(LanguageLabel));
         OnPropertyChanged(nameof(CashLabel));
         OnPropertyChanged(nameof(OfflineLabel));
         OnPropertyChanged(nameof(RetryLabel));
         OnPropertyChanged(nameof(ConnectionErrorTitle));
+        OnPropertyChanged(nameof(AuthTitle));
+        OnPropertyChanged(nameof(AuthActionLabel));
+        OnPropertyChanged(nameof(SignOutLabel));
+        OnPropertyChanged(nameof(AuthUserNameLabel));
+        OnPropertyChanged(nameof(AuthFullNameLabel));
+        OnPropertyChanged(nameof(AuthPasswordLabel));
+        OnPropertyChanged(nameof(AuthFirstRunNote));
+        OnPropertyChanged(nameof(ChangePasswordLabel));
+        OnPropertyChanged(nameof(CurrentPasswordLabel));
+        OnPropertyChanged(nameof(NewPasswordLabel));
+        OnPropertyChanged(nameof(CancelLabel));
         if (_bootstrap is not null)
         {
             BusinessDateText = $"{(LocalizationManager.Instance.Get("Shell.BusinessDate"))}: {_bootstrap.Store.BusinessDate}";

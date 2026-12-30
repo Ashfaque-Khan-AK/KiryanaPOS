@@ -39,6 +39,7 @@ public sealed class StoreSetupSeeder : IStoreSetupService
     {
         if (await _db.Stores.AnyAsync(cancellationToken))
         {
+            await EnsureSecurityPermissionsAsync(cancellationToken);
             return;
         }
 
@@ -154,17 +155,7 @@ public sealed class StoreSetupSeeder : IStoreSetupService
         };
         _db.CashRegisters.Add(register);
 
-        var permissions = new[]
-        {
-            NewPermission("catalog.manage", "Manage products and catalog", "Catalog"),
-            NewPermission("sales.post", "Post sales", "Sales"),
-            NewPermission("sales.return", "Post sale returns", "Sales"),
-            NewPermission("purchases.post", "Post purchases", "Purchasing"),
-            NewPermission("parties.manage", "Manage customers and suppliers", "Parties"),
-            NewPermission("cash.manage", "Manage cash sessions and expenses", "Cash"),
-            NewPermission("reports.view", "View reports", "Reports"),
-            NewPermission("settings.manage", "Manage settings", "Settings")
-        };
+        var permissions = BuildPermissions();
         _db.Permissions.AddRange(permissions);
 
         var ownerRole = new Role
@@ -210,13 +201,16 @@ public sealed class StoreSetupSeeder : IStoreSetupService
             });
         }
 
-        _db.RolePermissions.Add(new RolePermission
+        foreach (var cashierPermissionCode in CashierDefaultPermissions)
         {
-            RoleId = cashierRole.Id,
-            PermissionId = permissions.Single(item => item.Code == "sales.post").Id,
-            GrantedAtUtc = now,
-            GrantedByUserId = owner.Id
-        });
+            _db.RolePermissions.Add(new RolePermission
+            {
+                RoleId = cashierRole.Id,
+                PermissionId = permissions.Single(item => item.Code == cashierPermissionCode).Id,
+                GrantedAtUtc = now,
+                GrantedByUserId = owner.Id
+            });
+        }
 
         await _db.SaveChangesAsync(cancellationToken);
 
@@ -276,6 +270,7 @@ public sealed class StoreSetupSeeder : IStoreSetupService
             Make(AccountCodes.OtherClearing, "Other Clearing", AccountType.Asset, NormalBalance.Debit, true, true),
             Make(AccountCodes.AccountsReceivable, "Accounts Receivable", AccountType.Asset, NormalBalance.Debit, true, true),
             Make(AccountCodes.Inventory, "Inventory", AccountType.Asset, NormalBalance.Debit, true, true),
+            Make(AccountCodes.InventoryInTransit, "Inventory In Transit", AccountType.Asset, NormalBalance.Debit, true, true),
             Make(AccountCodes.AccountsPayable, "Accounts Payable", AccountType.Liability, NormalBalance.Credit, true, true),
             Make(AccountCodes.TaxPayable, "Tax Payable", AccountType.Liability, NormalBalance.Credit, true),
             Make(AccountCodes.OwnerEquity, "Owner's Equity", AccountType.Equity, NormalBalance.Credit, false),
@@ -294,6 +289,116 @@ public sealed class StoreSetupSeeder : IStoreSetupService
             Make(AccountCodes.OtherExpense, "Other Expenses", AccountType.Expense, NormalBalance.Debit, false)
         ];
     }
+
+    private async Task EnsureSecurityPermissionsAsync(CancellationToken cancellationToken)
+    {
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var storeId = await _db.Stores.Select(x => x.Id).FirstAsync(cancellationToken);
+        var ownerRole = await _db.Roles.SingleOrDefaultAsync(x => x.StoreId == storeId && x.NormalizedName == "OWNER", cancellationToken);
+        var cashierRole = await _db.Roles.SingleOrDefaultAsync(x => x.StoreId == storeId && x.NormalizedName == "CASHIER", cancellationToken);
+        if (ownerRole is null || cashierRole is null)
+            throw new InvalidOperationException("The store must contain the Owner and Cashier system roles.");
+
+        var now = DateTimeOffset.UtcNow;
+        var existing = await _db.Permissions.ToDictionaryAsync(x => x.Code, StringComparer.Ordinal, cancellationToken);
+        var definitions = BuildPermissions();
+        foreach (var definition in definitions)
+        {
+            if (!existing.TryGetValue(definition.Code, out var permission))
+            {
+                permission = definition;
+                _db.Permissions.Add(permission);
+                existing.Add(permission.Code, permission);
+            }
+            if (!await _db.RolePermissions.AnyAsync(x => x.RoleId == ownerRole.Id && x.PermissionId == permission.Id, cancellationToken))
+                _db.RolePermissions.Add(new RolePermission { RoleId = ownerRole.Id, PermissionId = permission.Id, GrantedAtUtc = now });
+        }
+
+        foreach (var code in CashierDefaultPermissions)
+        {
+            var permission = existing[code];
+            if (!await _db.RolePermissions.AnyAsync(x => x.RoleId == cashierRole.Id && x.PermissionId == permission.Id, cancellationToken))
+                _db.RolePermissions.Add(new RolePermission { RoleId = cashierRole.Id, PermissionId = permission.Id, GrantedAtUtc = now });
+        }
+
+        if (!await _db.Accounts.AnyAsync(x => x.StoreId == storeId && x.Code == AccountCodes.InventoryInTransit, cancellationToken))
+        {
+            _db.Accounts.Add(new Account
+            {
+                StoreId = storeId,
+                Code = AccountCodes.InventoryInTransit,
+                Name = "Inventory In Transit",
+                AccountType = AccountType.Asset,
+                NormalBalance = NormalBalance.Debit,
+                IsSystemAccount = true,
+                IsControlAccount = true,
+                IsActive = true,
+                CreatedAtUtc = now,
+                RowVersion = 1
+            });
+        }
+
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private static readonly string[] CashierDefaultPermissions =
+    [
+        "catalog.view", "sales.create", "sales.view.own", "sales.hold", "cash.view.own", "cash.session.open", "cash.session.close"
+    ];
+
+    private static Permission[] BuildPermissions() =>
+    [
+        NewPermission("catalog.view", "View products and catalog", "Catalog"),
+        NewPermission("catalog.manage", "Manage products and catalog", "Catalog"),
+        NewPermission("sales.create", "Create sales", "Sales"),
+        NewPermission("sales.view.own", "View own sales", "Sales"),
+        NewPermission("sales.view.all", "View all sales", "Sales"),
+        NewPermission("sales.discount.item", "Apply item discounts", "Sales"),
+        NewPermission("sales.discount.bill", "Apply bill discounts", "Sales"),
+        NewPermission("sales.price.override", "Override selling price", "Sales"),
+        NewPermission("sales.return", "Post sale returns", "Sales"),
+        NewPermission("sales.hold", "Hold and resume bills", "Sales"),
+        NewPermission("sales.cancel", "Cancel sales", "Sales"),
+        NewPermission("sales.receipt.reprint", "Reprint receipts", "Sales"),
+        NewPermission("parties.view", "View customers and suppliers", "Parties"),
+        NewPermission("parties.manage", "Manage customers and suppliers", "Parties"),
+        NewPermission("customers.credit.create", "Create customer credit sales", "Parties"),
+        NewPermission("customers.payments.collect", "Collect customer payments", "Parties"),
+        NewPermission("payments.reverse", "Reverse customer receipts and supplier payments", "Parties"),
+        NewPermission("customers.balance.view", "View customer outstanding balances", "Parties"),
+        NewPermission("suppliers.view", "View suppliers", "Parties"),
+        NewPermission("suppliers.balance.view", "View supplier outstanding balances", "Parties"),
+        NewPermission("suppliers.manage", "Manage suppliers", "Parties"),
+        NewPermission("suppliers.payments.make", "Pay suppliers", "Parties"),
+        NewPermission("purchases.view", "View purchases", "Purchasing"),
+        NewPermission("purchases.cost.view", "View purchase costs", "Purchasing"),
+        NewPermission("purchases.create", "Create purchases", "Purchasing"),
+        NewPermission("purchases.return", "Return purchases", "Purchasing"),
+        NewPermission("purchases.return.reverse", "Reverse posted purchase returns", "Purchasing"),
+        NewPermission("cash.view.own", "View own cash session", "Cash"),
+        NewPermission("cash.view.all", "View all cash sessions", "Cash"),
+        NewPermission("cash.session.open", "Open cash session", "Cash"),
+        NewPermission("cash.session.close", "Close cash session", "Cash"),
+        NewPermission("cash.movement.create", "Record cash movements", "Cash"),
+        NewPermission("expenses.create", "Record expenses", "Cash"),
+        NewPermission("expenses.view", "View expenses", "Cash"),
+        NewPermission("expenses.reverse", "Reverse posted expenses", "Cash"),
+        NewPermission("inventory.view", "View stock and movements", "Inventory"),
+        NewPermission("inventory.cost.view", "View purchase costs", "Inventory"),
+        NewPermission("inventory.adjust", "Adjust stock", "Inventory"),
+        NewPermission("inventory.transfer", "Create, dispatch and receive branch stock transfers", "Inventory"),
+        NewPermission("reports.dashboard", "View dashboard", "Reports"),
+        NewPermission("reports.sales.daily", "View daily sales reports", "Reports"),
+        NewPermission("reports.sales.all", "View all sales reports", "Reports"),
+        NewPermission("reports.expenses", "View expense reports", "Reports"),
+        NewPermission("reports.stock", "View stock reports", "Reports"),
+        NewPermission("reports.parties", "View party balances", "Reports"),
+        NewPermission("reports.profit", "View profit reports", "Reports"),
+        NewPermission("users.manage", "Manage cashier accounts and permissions", "Users"),
+        NewPermission("settings.manage", "Manage store settings", "Settings"),
+        NewPermission("backup.manage", "Create and restore backups", "Settings")
+    ];
 
     private static Unit[] BuildUnits() =>
     [

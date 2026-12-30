@@ -80,6 +80,9 @@ app.Use(async (context, next) =>
 });
 
 app.UseStatusCodePages();
+app.UseRouting();
+app.UseSessionAuthorization();
+app.UseIdempotency();
 
 if (app.Environment.IsDevelopment())
 {
@@ -94,13 +97,30 @@ app.MapGet("/api/health/live", () => Results.Ok(new HealthResponse("Healthy", "l
 app.MapGet("/api/health/ready", async (KiryanaDbContext db, CancellationToken cancellationToken) =>
     {
         var canConnect = await db.Database.CanConnectAsync(cancellationToken);
-        var response = new HealthResponse(canConnect ? "Healthy" : "Unhealthy", "ready", DateTimeOffset.UtcNow);
-        return canConnect ? Results.Ok(response) : Results.Json(response, statusCode: StatusCodes.Status503ServiceUnavailable);
+        if (!canConnect)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "Database unavailable",
+                detail: "The API cannot connect to the configured database.");
+        }
+
+        var pendingMigrations = (await db.Database.GetPendingMigrationsAsync(cancellationToken)).ToList();
+        if (pendingMigrations.Count > 0)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "Database migrations pending",
+                detail: $"{pendingMigrations.Count} migration(s) have not been applied.");
+        }
+
+        return Results.Ok(new HealthResponse("Healthy", "ready", DateTimeOffset.UtcNow));
     })
     .WithTags("Health")
     .WithName("GetReadiness");
 
 app.MapPosApi();
+app.MapSecurityApi();
 
 app.Run();
 

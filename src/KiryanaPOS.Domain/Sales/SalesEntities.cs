@@ -62,6 +62,8 @@ public sealed class SaleItem : Entity
     public long GrossAmountPaisa { get; set; }
     public long LineDiscountPaisa { get; set; }
     public long NetAmountPaisa { get; set; }
+    public long InvoiceDiscountSharePaisa { get; set; }
+    public long NetRevenuePaisa { get; set; }
     public int TaxRateBasisPoints { get; set; }
     public long TaxPaisa { get; set; }
     public long LineTotalPaisa { get; set; }
@@ -123,6 +125,8 @@ public sealed class SaleReturnItem : Entity
     public long GrossAmountPaisa { get; set; }
     public long LineDiscountPaisa { get; set; }
     public long NetAmountPaisa { get; set; }
+    public long InvoiceDiscountSharePaisa { get; set; }
+    public long NetRevenuePaisa { get; set; }
     public int TaxRateBasisPoints { get; set; }
     public long TaxPaisa { get; set; }
     public long LineTotalPaisa { get; set; }

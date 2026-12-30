@@ -29,11 +29,13 @@ public static class DependencyInjection
 
         services.AddScoped<IStoreSetupService, StoreSetupSeeder>();
         services.AddScoped<ICatalogService, CatalogService>();
+        services.AddScoped<IInventoryService, InventoryService>();
         services.AddScoped<IPartyService, PartyService>();
         services.AddScoped<ISalesService, SalesService>();
         services.AddScoped<IPurchasingService, PurchasingService>();
         services.AddScoped<ICashService, CashService>();
         services.AddScoped<IReportService, ReportService>();
+        services.AddScoped<IBackupService, BackupService>();
 
         return services;
     }

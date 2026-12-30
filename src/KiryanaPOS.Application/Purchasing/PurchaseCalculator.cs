@@ -35,6 +35,18 @@ public static class PurchaseCalculator
 {
     public static PurchaseCalculation Calculate(IReadOnlyList<PurchaseCalculationLine> lines, long invoiceDiscountPaisa)
     {
+        try
+        {
+            return CalculateCore(lines, invoiceDiscountPaisa);
+        }
+        catch (OverflowException)
+        {
+            throw AppException.Validation("amount_invalid", "The purchase amount is too large to process.");
+        }
+    }
+
+    private static PurchaseCalculation CalculateCore(IReadOnlyList<PurchaseCalculationLine> lines, long invoiceDiscountPaisa)
+    {
         ArgumentNullException.ThrowIfNull(lines);
 
         if (lines.Count == 0)

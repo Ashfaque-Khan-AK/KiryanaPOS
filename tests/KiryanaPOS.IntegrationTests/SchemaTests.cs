@@ -25,7 +25,7 @@ public sealed class SchemaTests
         "Roles", "SaleItems", "SaleReturnItems", "SaleReturns", "Sales", "StockAdjustments", "StockAdjustmentItems",
         "StockBalances", "StockCountItems", "StockCounts", "StockMovements", "StockTransferItems", "StockTransfers",
         "Stores", "SupplierLedgerEntries", "Suppliers", "SyncConflicts", "SyncHistories", "SyncQueue", "Units",
-        "UserRoles", "UserSessions", "Users"
+        "UserPermissionOverrides", "UserRoles", "UserSessions", "Users"
     ];
 
     [Fact]
@@ -47,7 +47,7 @@ public sealed class SchemaTests
             }
         }
 
-        Assert.Equal(65, ExpectedTables.Length);
+        Assert.Equal(66, ExpectedTables.Length);
         Assert.Equal(ExpectedTables.OrderBy(x => x, StringComparer.Ordinal), tables.OrderBy(x => x, StringComparer.Ordinal));
 
         var languages = await db.Languages.OrderBy(x => x.SortOrder).ToListAsync();

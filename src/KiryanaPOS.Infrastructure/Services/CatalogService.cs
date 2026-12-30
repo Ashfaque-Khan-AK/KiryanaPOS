@@ -58,12 +58,13 @@ public sealed class CatalogService : ICatalogService
             context.Store.CurrencyCode,
             context.Store.TimeZoneId,
             context.BusinessDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            openSessionDto);
+            openSessionDto,
+            context.Store.DefaultLanguageCode);
 
         var units = await _db.Units
             .Where(unit => unit.IsActive)
             .OrderBy(unit => unit.Name)
-            .Select(unit => new UnitDto(unit.Id, unit.Code, unit.Name, unit.Symbol))
+            .Select(unit => new UnitDto(unit.Id, unit.Code, unit.Name, unit.Symbol, unit.Dimension.ToString()))
             .ToListAsync(cancellationToken);
 
         var categories = await _db.Categories
@@ -71,6 +72,12 @@ public sealed class CatalogService : ICatalogService
             .OrderBy(category => category.SortOrder)
             .ThenBy(category => category.Name)
             .Select(category => new CategoryDto(category.Id, category.Code, category.Name))
+            .ToListAsync(cancellationToken);
+
+        var brands = await _db.Brands
+            .Where(brand => brand.StoreId == context.Store.Id && !brand.IsDeleted && brand.IsActive)
+            .OrderBy(brand => brand.Name)
+            .Select(brand => new CatalogLabelDto(brand.Id, brand.Code, brand.Name, brand.Description, brand.IsActive))
             .ToListAsync(cancellationToken);
 
         var methods = await _db.PaymentMethods
@@ -114,7 +121,7 @@ public sealed class CatalogService : ICatalogService
                 supplier.IsActive))
             .ToListAsync(cancellationToken);
 
-        return new BootstrapDto(store, units, categories, methods, customers, suppliers);
+        return new BootstrapDto(store, units, categories, methods, customers, suppliers, brands);
     }
 
     public async Task<IReadOnlyList<ProductDto>> GetProductsAsync(CancellationToken cancellationToken = default)
@@ -137,6 +144,10 @@ public sealed class CatalogService : ICatalogService
             .Where(category => category.StoreId == context.Store.Id)
             .Select(category => new { category.Id, category.Name })
             .ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
+        var brands = await _db.Brands
+            .Where(brand => brand.StoreId == context.Store.Id && !brand.IsDeleted)
+            .Select(brand => new { brand.Id, brand.Name })
+            .ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
 
         var productUnits = await _db.ProductUnits
             .Where(unit => productIds.Contains(unit.ProductId))
@@ -157,7 +168,8 @@ public sealed class CatalogService : ICatalogService
             .Where(price => productIds.Contains(price.ProductId)
                             && price.PriceType == PriceType.Retail
                             && price.IsActive
-                            && price.EffectiveFromUtc <= priceAsOf)
+                            && price.EffectiveFromUtc <= priceAsOf
+                            && (price.EffectiveToUtc == null || price.EffectiveToUtc > priceAsOf))
             .OrderByDescending(price => price.EffectiveFromUtc)
             .ToListAsync(cancellationToken);
         var priceByUnit = prices
@@ -199,7 +211,12 @@ public sealed class CatalogService : ICatalogService
                 PostingSupport.IsLowStock(product.IsStockTracked, quantity, reorder),
                 product.TaxRateBasisPoints,
                 product.IsStockTracked,
-                product.IsActive));
+                product.IsActive,
+                product.BrandId,
+                product.BrandId is { } brandId ? brands.GetValueOrDefault(brandId) : null,
+                null,
+                units.GetValueOrDefault(product.BaseUnitId)?.Name ?? "Unit",
+                units.GetValueOrDefault(product.BaseUnitId)?.Symbol ?? string.Empty));
         }
 
         return result;
@@ -231,6 +248,10 @@ public sealed class CatalogService : ICatalogService
             throw AppException.Validation("tax_rate_invalid", "Tax rate must be between 0 and 10000 basis points.");
         }
 
+        var initialBarcode = request.Barcode?.Trim();
+        if (initialBarcode?.Length > 64)
+            throw AppException.Validation("barcode_invalid", "Barcode cannot exceed 64 characters.");
+
         await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
         var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
         var now = DateTimeOffset.UtcNow;
@@ -247,6 +268,13 @@ public sealed class CatalogService : ICatalogService
             {
                 throw AppException.Validation("category_invalid", "Select a valid category.");
             }
+        }
+
+        if (request.BrandId is { } brandId && !await _db.Brands.AnyAsync(
+                item => item.Id == brandId && item.StoreId == context.Store.Id && !item.IsDeleted && item.IsActive,
+                cancellationToken))
+        {
+            throw AppException.Validation("brand_invalid", "Select an active brand from this store.");
         }
 
         var existingSkus = await _db.Products
@@ -288,6 +316,7 @@ public sealed class CatalogService : ICatalogService
             {
                 StoreId = context.Store.Id,
                 CategoryId = request.CategoryId,
+                BrandId = request.BrandId,
                 BaseUnitId = unit.Id,
                 Sku = sku,
                 Name = name,
@@ -317,6 +346,24 @@ public sealed class CatalogService : ICatalogService
                 RowVersion = 1
             };
             _db.ProductUnits.Add(productUnit);
+
+            if (!string.IsNullOrWhiteSpace(initialBarcode))
+            {
+                if (await _db.ProductBarcodes.AnyAsync(item => item.Barcode == initialBarcode, cancellationToken))
+                    throw AppException.Conflict("barcode_duplicate", "That barcode is already assigned to another product unit.");
+                _db.ProductBarcodes.Add(new ProductBarcode
+                {
+                    ProductId = product.Id,
+                    ProductUnitId = productUnit.Id,
+                    Barcode = initialBarcode,
+                    BarcodeType = BarcodeType.Internal,
+                    IsPrimary = true,
+                    IsActive = true,
+                    CreatedAtUtc = now,
+                    CreatedByUserId = context.Operator.Id,
+                    RowVersion = 1
+                });
+            }
 
             _db.ProductPrices.Add(new ProductPrice
             {
@@ -444,6 +491,7 @@ public sealed class CatalogService : ICatalogService
             product.Sku = sku;
             product.Name = name;
             product.CategoryId = request.CategoryId;
+            product.BrandId = request.BrandId;
             product.TaxRateBasisPoints = request.TaxRateBasisPoints;
             product.IsActive = request.IsActive;
             product.UpdatedAtUtc = now;
@@ -528,5 +576,190 @@ public sealed class CatalogService : ICatalogService
             await transaction.CommitAsync(cancellationToken);
             return new SaveProductResultDto(product.Id, product.Sku, product.Name, false);
         }
+    }
+
+    public async Task<IReadOnlyList<ProductUnitAdminDto>> GetProductUnitsAsync(Guid productId, CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var product = await _db.Products.FirstOrDefaultAsync(item => item.Id == productId && item.StoreId == context.Store.Id && !item.IsDeleted, cancellationToken)
+            ?? throw AppException.NotFound("Product was not found.");
+        var asOf = DateTimeOffset.UtcNow;
+        var units = await (from productUnit in _db.ProductUnits
+                           join unit in _db.Units on productUnit.UnitId equals unit.Id
+                           where productUnit.ProductId == product.Id
+                           orderby productUnit.IsBaseUnit descending, unit.Name
+                           select new { ProductUnit = productUnit, Unit = unit })
+            .ToListAsync(cancellationToken);
+        var unitIds = units.Select(item => item.ProductUnit.Id).ToArray();
+        var prices = await _db.ProductPrices.Where(price => unitIds.Contains(price.ProductUnitId) && price.PriceType == PriceType.Retail
+                && price.IsActive && price.EffectiveFromUtc <= asOf && (price.EffectiveToUtc == null || price.EffectiveToUtc > asOf))
+            .OrderByDescending(price => price.EffectiveFromUtc).ToListAsync(cancellationToken);
+        var barcodes = await _db.ProductBarcodes.Where(barcode => unitIds.Contains(barcode.ProductUnitId) && barcode.IsActive)
+            .ToListAsync(cancellationToken);
+        var primaryBarcodes = barcodes.GroupBy(barcode => barcode.ProductUnitId)
+            .ToDictionary(group => group.Key, group => group.OrderByDescending(item => item.IsPrimary).First());
+        return units.Select(item =>
+        {
+            var price = prices.FirstOrDefault(value => value.ProductUnitId == item.ProductUnit.Id)?.AmountPaisa ?? 0;
+            var barcode = primaryBarcodes.GetValueOrDefault(item.ProductUnit.Id);
+            return new ProductUnitAdminDto(item.ProductUnit.Id, item.Unit.Id, item.Unit.Name, item.Unit.Symbol,
+                item.ProductUnit.ConversionNumerator, item.ProductUnit.ConversionDenominator,
+                item.ProductUnit.IsDefaultSaleUnit, item.ProductUnit.IsDefaultPurchaseUnit, price,
+                barcode?.Barcode, barcode?.BarcodeType.ToString());
+        }).ToArray();
+    }
+
+    public async Task<ProductBarcodeLookupDto> FindProductByBarcodeAsync(string barcode, CancellationToken cancellationToken = default)
+    {
+        var value = (barcode ?? string.Empty).Trim();
+        if (value.Length is < 1 or > 64) throw AppException.Validation("barcode_invalid", "Enter a valid barcode.");
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var match = await (from code in _db.ProductBarcodes
+                           join unit in _db.ProductUnits on code.ProductUnitId equals unit.Id
+                           join product in _db.Products on unit.ProductId equals product.Id
+                           where code.Barcode == value && code.IsActive && unit.IsActive
+                               && product.StoreId == context.Store.Id && !product.IsDeleted && product.IsActive
+                           select new { Product = product, ProductUnit = unit }).FirstOrDefaultAsync(cancellationToken)
+            ?? throw AppException.NotFound("No active product matches this barcode.");
+        var productDto = (await GetProductsAsync(cancellationToken)).FirstOrDefault(item => item.Id == match.Product.Id)
+            ?? throw AppException.NotFound("Product was not found.");
+        var units = await GetProductUnitsAsync(match.Product.Id, cancellationToken);
+        var unitDto = units.First(item => item.Id == match.ProductUnit.Id);
+        return new ProductBarcodeLookupDto(productDto, unitDto);
+    }
+
+    public async Task<ProductUnitAdminDto> SaveProductUnitAsync(Guid productId, SaveProductUnitRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var barcodeText = request.Barcode?.Trim();
+        if (request.ConversionNumerator <= 0 || request.ConversionDenominator <= 0 || request.SalePricePaisa < 0)
+            throw AppException.Validation("product_unit_invalid", "Conversion values must be positive and price cannot be negative.");
+        if (barcodeText?.Length > 64)
+            throw AppException.Validation("barcode_invalid", "Barcode cannot exceed 64 characters.");
+        if (barcodeText is not null && (string.IsNullOrWhiteSpace(request.BarcodeType) || !Enum.TryParse<BarcodeType>(request.BarcodeType, true, out _)))
+            throw AppException.Validation("barcode_type_invalid", "Select a supported barcode type.");
+
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var product = await _db.Products.FirstOrDefaultAsync(item => item.Id == productId && item.StoreId == context.Store.Id && !item.IsDeleted, cancellationToken)
+            ?? throw AppException.NotFound("Product was not found.");
+        var baseUnit = await _db.Units.FirstAsync(item => item.Id == product.BaseUnitId, cancellationToken);
+        var unit = await _db.Units.FirstOrDefaultAsync(item => item.Id == request.UnitId && item.IsActive, cancellationToken)
+            ?? throw AppException.Validation("unit_invalid", "Select an active unit.");
+        if (unit.Dimension != baseUnit.Dimension)
+            throw AppException.Validation("unit_dimension_mismatch", "Product units must use the same measurement dimension as the base unit.");
+        if (unit.Id == product.BaseUnitId && (request.ConversionNumerator != 1 || request.ConversionDenominator != 1))
+            throw AppException.Validation("base_unit_conversion_invalid", "The base unit conversion must be 1:1.");
+
+        var productUnit = request.Id is { } unitId
+            ? await _db.ProductUnits.FirstOrDefaultAsync(item => item.Id == unitId && item.ProductId == product.Id, cancellationToken)
+            : await _db.ProductUnits.FirstOrDefaultAsync(item => item.ProductId == product.Id && item.UnitId == unit.Id, cancellationToken);
+        if (request.Id is not null && productUnit is null) throw AppException.NotFound("Product unit was not found.");
+        if (productUnit is not null && productUnit.UnitId != unit.Id)
+            throw AppException.Validation("product_unit_identity_locked", "An existing product unit cannot be changed to a different unit.");
+
+        var now = DateTimeOffset.UtcNow;
+        var isNew = productUnit is null;
+        productUnit ??= new ProductUnit { ProductId = product.Id, UnitId = unit.Id, CreatedAtUtc = now, CreatedByUserId = context.Operator.Id, RowVersion = 1 };
+
+        if (request.IsDefaultSaleUnit)
+            await _db.ProductUnits.Where(item => item.ProductId == product.Id && item.Id != productUnit.Id && item.IsDefaultSaleUnit)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.IsDefaultSaleUnit, false), cancellationToken);
+        if (request.IsDefaultPurchaseUnit)
+            await _db.ProductUnits.Where(item => item.ProductId == product.Id && item.Id != productUnit.Id && item.IsDefaultPurchaseUnit)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.IsDefaultPurchaseUnit, false), cancellationToken);
+
+        productUnit.ConversionNumerator = request.ConversionNumerator;
+        productUnit.ConversionDenominator = request.ConversionDenominator;
+        productUnit.IsBaseUnit = unit.Id == product.BaseUnitId;
+        productUnit.IsDefaultSaleUnit = request.IsDefaultSaleUnit;
+        productUnit.IsDefaultPurchaseUnit = request.IsDefaultPurchaseUnit;
+        productUnit.IsActive = true;
+        productUnit.UpdatedAtUtc = now;
+        productUnit.UpdatedByUserId = context.Operator.Id;
+        if (isNew) _db.ProductUnits.Add(productUnit);
+
+        if (barcodeText is not null)
+        {
+            var duplicate = await _db.ProductBarcodes.AnyAsync(item => item.Barcode == barcodeText && item.ProductUnitId != productUnit.Id, cancellationToken);
+            if (duplicate) throw AppException.Conflict("barcode_duplicate", "That barcode is already assigned to another product unit.");
+            var barcode = await _db.ProductBarcodes.FirstOrDefaultAsync(item => item.ProductUnitId == productUnit.Id && item.IsPrimary, cancellationToken);
+            barcode ??= await _db.ProductBarcodes.FirstOrDefaultAsync(item => item.ProductUnitId == productUnit.Id, cancellationToken);
+            barcode ??= new ProductBarcode { ProductId = product.Id, ProductUnitId = productUnit.Id, CreatedAtUtc = now, CreatedByUserId = context.Operator.Id, RowVersion = 1 };
+            barcode.Barcode = barcodeText;
+            barcode.BarcodeType = Enum.Parse<BarcodeType>(request.BarcodeType!, true);
+            barcode.IsPrimary = true;
+            barcode.IsActive = true;
+            barcode.UpdatedAtUtc = now;
+            barcode.UpdatedByUserId = context.Operator.Id;
+            if (_db.Entry(barcode).State == EntityState.Detached) _db.ProductBarcodes.Add(barcode);
+        }
+
+        var prices = await _db.ProductPrices.Where(item => item.ProductUnitId == productUnit.Id && item.PriceType == PriceType.Retail)
+            .OrderByDescending(item => item.EffectiveFromUtc).ToListAsync(cancellationToken);
+        if (prices.FirstOrDefault(item => item.IsActive)?.AmountPaisa != request.SalePricePaisa)
+        {
+            var latest = prices.Count == 0 ? DateTimeOffset.MinValue : prices.Max(item => item.EffectiveFromUtc);
+            var effective = now > latest ? now : latest.AddTicks(1);
+            foreach (var oldPrice in prices.Where(item => item.IsActive))
+            {
+                oldPrice.IsActive = false; oldPrice.EffectiveToUtc = effective; oldPrice.UpdatedAtUtc = now; oldPrice.UpdatedByUserId = context.Operator.Id;
+            }
+            _db.ProductPrices.Add(new ProductPrice { ProductId = product.Id, ProductUnitId = productUnit.Id, PriceType = PriceType.Retail,
+                AmountPaisa = request.SalePricePaisa, EffectiveFromUtc = effective, IsActive = true,
+                CreatedAtUtc = now, CreatedByUserId = context.Operator.Id, RowVersion = 1 });
+        }
+
+        PostingSupport.AddAudit(_db, context, "product.unit_saved", nameof(ProductUnit), productUnit.Id, $"{product.Sku} / {unit.Name}");
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new ProductUnitAdminDto(productUnit.Id, unit.Id, unit.Name, unit.Symbol, productUnit.ConversionNumerator,
+            productUnit.ConversionDenominator, productUnit.IsDefaultSaleUnit, productUnit.IsDefaultPurchaseUnit,
+            request.SalePricePaisa, barcodeText, barcodeText is null ? null : request.BarcodeType);
+    }
+
+    public async Task<IReadOnlyList<ProductBarcodeDto>> GetProductBarcodesAsync(Guid productId, Guid productUnitId, CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var productExists = await _db.Products.AnyAsync(item => item.Id == productId && item.StoreId == context.Store.Id && !item.IsDeleted, cancellationToken);
+        var valid = productExists && await _db.ProductUnits.AnyAsync(unit => unit.Id == productUnitId && unit.ProductId == productId, cancellationToken);
+        if (!valid) throw AppException.NotFound("Product unit was not found.");
+        return await _db.ProductBarcodes.Where(item => item.ProductUnitId == productUnitId)
+            .OrderByDescending(item => item.IsPrimary).ThenBy(item => item.Barcode)
+            .Select(item => new ProductBarcodeDto(item.Id, item.ProductUnitId, item.Barcode, item.BarcodeType.ToString(), item.IsPrimary, item.IsActive))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<ProductBarcodeDto> SaveProductBarcodeAsync(Guid productId, SaveProductBarcodeRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var value = request.Barcode.Trim();
+        if (value.Length is < 1 or > 64 || !Enum.TryParse<BarcodeType>(request.BarcodeType, true, out var barcodeType))
+            throw AppException.Validation("barcode_invalid", "Enter a barcode of at most 64 characters and select a supported barcode type.");
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var product = await _db.Products.FirstOrDefaultAsync(item => item.Id == productId && item.StoreId == context.Store.Id && !item.IsDeleted, cancellationToken)
+            ?? throw AppException.NotFound("Product was not found.");
+        var unit = await _db.ProductUnits.FirstOrDefaultAsync(item => item.Id == request.ProductUnitId && item.ProductId == productId, cancellationToken)
+            ?? throw AppException.NotFound("Product unit was not found.");
+        var duplicate = await _db.ProductBarcodes.AnyAsync(item => item.Barcode == value && item.Id != request.Id, cancellationToken);
+        if (duplicate) throw AppException.Conflict("barcode_duplicate", "That barcode is already assigned to another product unit.");
+        var entity = request.Id is { } barcodeId
+            ? await _db.ProductBarcodes.FirstOrDefaultAsync(item => item.Id == barcodeId && item.ProductUnitId == unit.Id, cancellationToken)
+            : null;
+        if (request.Id is not null && entity is null) throw AppException.NotFound("Barcode was not found for this product unit.");
+        var isNew = entity is null;
+        entity ??= new ProductBarcode { ProductId = productId, ProductUnitId = unit.Id, CreatedAtUtc = DateTimeOffset.UtcNow,
+            CreatedByUserId = context.Operator.Id, RowVersion = 1 };
+        if (request.IsPrimary)
+            await _db.ProductBarcodes.Where(item => item.ProductUnitId == unit.Id && item.Id != entity.Id && item.IsPrimary)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.IsPrimary, false), cancellationToken);
+        entity.Barcode = value; entity.BarcodeType = barcodeType; entity.IsPrimary = request.IsPrimary; entity.IsActive = request.IsActive;
+        entity.UpdatedAtUtc = DateTimeOffset.UtcNow; entity.UpdatedByUserId = context.Operator.Id;
+        if (isNew) _db.ProductBarcodes.Add(entity);
+        PostingSupport.AddAudit(_db, context, "product.barcode_saved", nameof(ProductBarcode), entity.Id, $"{product.Sku}: {value}");
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new ProductBarcodeDto(entity.Id, entity.ProductUnitId, entity.Barcode, entity.BarcodeType.ToString(), entity.IsPrimary, entity.IsActive);
     }
 }

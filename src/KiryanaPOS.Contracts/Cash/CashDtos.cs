@@ -20,7 +20,8 @@ public sealed record ExpenseDto(
     string Description,
     string? PayeeName,
     long AmountPaisa,
-    string Status);
+    string Status,
+    Guid? ReversalOfExpenseId = null);
 
 public sealed record CashStatusDto(
     bool IsOpen,
@@ -45,3 +46,5 @@ public sealed record CreateExpenseRequest(
     string Description,
     string? PayeeName,
     string? ReferenceNumber);
+
+public sealed record ReverseExpenseRequest(string? Reason = null);

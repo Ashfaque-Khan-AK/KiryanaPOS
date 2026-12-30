@@ -8,8 +8,11 @@ using KiryanaPOS.Contracts.Parties;
 using KiryanaPOS.Contracts.Sales;
 using KiryanaPOS.Contracts.Setup;
 using KiryanaPOS.Desktop.Services;
+using KiryanaPOS.Domain.Common;
 
 namespace KiryanaPOS.Desktop.ViewModels;
+
+public sealed record HeldSaleOption(Guid Id, string Label);
 
 public sealed partial class PosProductRow : ObservableObject
 {
@@ -42,13 +45,14 @@ public sealed partial class CartLineViewModel : ObservableObject
     private readonly Action _changed;
     private readonly Action<CartLineViewModel> _remove;
 
-    public CartLineViewModel(ProductDto product, Action changed, Action<CartLineViewModel> remove)
+    public CartLineViewModel(ProductDto product, IReadOnlyList<ProductUnitAdminDto> units, ProductUnitAdminDto? selectedUnit, bool isMeasured, Action changed, Action<CartLineViewModel> remove)
     {
         ProductId = product.Id;
         ProductName = product.Name;
-        UnitName = string.IsNullOrWhiteSpace(product.UnitName) ? product.UnitSymbol : product.UnitName;
-        UnitPricePaisa = product.SalePricePaisa;
+        Units = units.ToArray();
+        SelectedUnit = selectedUnit ?? Units.FirstOrDefault(item => item.IsDefaultSaleUnit) ?? Units.FirstOrDefault();
         TaxRateBasisPoints = product.TaxRateBasisPoints;
+        CanConvertByPrice = isMeasured;
         _changed = changed;
         _remove = remove;
     }
@@ -57,13 +61,39 @@ public sealed partial class CartLineViewModel : ObservableObject
 
     public string ProductName { get; }
 
-    public string UnitName { get; }
+    public IReadOnlyList<ProductUnitAdminDto> Units { get; }
 
-    public long UnitPricePaisa { get; }
+    [ObservableProperty]
+    private ProductUnitAdminDto? _selectedUnit;
+
+    partial void OnSelectedUnitChanged(ProductUnitAdminDto? value)
+    {
+        OnPropertyChanged(nameof(UnitName));
+        OnPropertyChanged(nameof(UnitPricePaisa));
+        OnPropertyChanged(nameof(UnitPriceText));
+        OnPropertyChanged(nameof(LineTotalText));
+        _changed();
+    }
+
+    public string UnitName => SelectedUnit?.UnitName ?? "Unit";
+
+    public long UnitPricePaisa => SelectedUnit?.SalePricePaisa ?? 0;
 
     public int TaxRateBasisPoints { get; }
 
     public string UnitPriceText => Formatters.Money(UnitPricePaisa);
+
+    public bool CanConvertByPrice { get; }
+
+    [ObservableProperty]
+    private string _amountToConvertText = string.Empty;
+
+    [RelayCommand]
+    private void ApplyAmountToQuantity()
+    {
+        if (UnitPricePaisa <= 0 || !Formatters.TryParseMoney(AmountToConvertText, out var amount) || amount <= 0) return;
+        QuantityText = Formatters.InputQuantity(QuantityMath.ToQuantityMilliFromAmount(amount, UnitPricePaisa));
+    }
 
     public long QuantityMilli => Formatters.TryParseQuantity(QuantityText, out var value) ? value : 0;
 
@@ -146,6 +176,13 @@ public sealed partial class TenderViewModel : ObservableObject
         OnPropertyChanged(nameof(RequiresReference));
         if (!_silent)
         {
+            if (value?.IsCashDrawer != true)
+            {
+                _silent = true;
+                TenderedText = string.Empty;
+                _silent = false;
+            }
+
             _changed(this, false);
         }
     }
@@ -215,12 +252,14 @@ public sealed partial class TenderViewModel : ObservableObject
 public partial class PosViewModel : PageViewModel
 {
     private IReadOnlyList<ProductDto> _products = [];
+    private readonly Dictionary<Guid, IReadOnlyList<ProductUnitAdminDto>> _productUnits = [];
     private BootstrapDto? _bootstrap;
     private SaleDetailDto? _lastSale;
     private string _storeName = string.Empty;
     private bool _autoFillTender = true;
     private bool _updatingTenders;
     private bool _suppressCustomerSelection;
+    private Guid? _activeHeldSaleId;
 
     public PosViewModel(ApiClient api)
         : base(api)
@@ -239,8 +278,16 @@ public partial class PosViewModel : PageViewModel
 
     public ObservableCollection<PaymentMethodDto> PaymentMethods { get; } = [];
 
+    public ObservableCollection<HeldSaleOption> HeldSales { get; } = [];
+
+    [ObservableProperty]
+    private HeldSaleOption? _selectedHeldSale;
+
     [ObservableProperty]
     private string _productSearchText = string.Empty;
+
+    [ObservableProperty]
+    private string _barcodeText = string.Empty;
 
     partial void OnProductSearchTextChanged(string value) => ProjectProducts();
 
@@ -319,6 +366,12 @@ public partial class PosViewModel : PageViewModel
 
         RebuildCustomers();
         _products = await Api.GetProductsAsync();
+        _productUnits.Clear();
+        foreach (var product in _products.Where(item => item.IsActive))
+        {
+            _productUnits[product.Id] = await Api.GetProductUnitsAsync(product.Id);
+        }
+        await ReloadHeldSalesAsync();
         ProjectProducts();
         if (Tenders.Count == 0)
         {
@@ -334,6 +387,7 @@ public partial class PosViewModel : PageViewModel
     [RelayCommand]
     private void ClearCart()
     {
+        _activeHeldSaleId = null;
         CartLines.Clear();
         _autoFillTender = true;
         ResetTenders();
@@ -392,7 +446,13 @@ public partial class PosViewModel : PageViewModel
                 return;
             }
 
-            lines.Add(new SaleLineRequest(line.ProductId, null, line.QuantityMilli, line.UnitPricePaisa, line.LineDiscountPaisa));
+            if (line.GrossPaisa == long.MaxValue)
+            {
+                ShowErrorKey("Error.amount_invalid");
+                return;
+            }
+
+            lines.Add(new SaleLineRequest(line.ProductId, line.SelectedUnit?.Id, line.QuantityMilli, null, line.LineDiscountPaisa));
             subtotal += line.GrossPaisa;
             lineDiscountTotal += line.LineDiscountPaisa;
             taxTotal += line.TaxPaisa;
@@ -413,6 +473,7 @@ public partial class PosViewModel : PageViewModel
 
         var grandTotal = subtotal - lineDiscountTotal - invoiceDiscount + taxTotal;
         var payments = new List<TenderRequest>();
+        long submittedTotal = 0;
         foreach (var tender in Tenders)
         {
             // Blank or zero payment rows are ignored so a customer sale can be fully
@@ -439,11 +500,13 @@ public partial class PosViewModel : PageViewModel
                 return;
             }
 
-            if (tender.AmountPaisa > grandTotal)
+            if (amount > grandTotal - submittedTotal)
             {
                 ShowErrorKey("Error.payment_exceeds_total");
                 return;
             }
+
+            submittedTotal += amount;
 
             if (!tender.TryGetTendered(out var tendered))
             {
@@ -489,7 +552,8 @@ public partial class PosViewModel : PageViewModel
             lines,
             invoiceDiscount,
             payments,
-            string.IsNullOrWhiteSpace(SaleNotes) ? null : SaleNotes.Trim());
+            string.IsNullOrWhiteSpace(SaleNotes) ? null : SaleNotes.Trim(),
+            _activeHeldSaleId);
 
         await RunAsync(async () =>
         {
@@ -499,13 +563,17 @@ public partial class PosViewModel : PageViewModel
             BuildReceiptText();
 
             CartLines.Clear();
+            _activeHeldSaleId = null;
             _autoFillTender = true;
             ResetTenders();
             InvoiceDiscountText = "0";
             SaleNotes = string.Empty;
             _products = await Api.GetProductsAsync();
+            _productUnits.Clear();
+            foreach (var product in _products.Where(item => item.IsActive)) _productUnits[product.Id] = await Api.GetProductUnitsAsync(product.Id);
             ProjectProducts();
             await ReloadCustomersOnlyAsync();
+            await ReloadHeldSalesAsync();
             RecalculateTotals();
             NotifyDataChanged();
 
@@ -576,6 +644,9 @@ public partial class PosViewModel : PageViewModel
     }
 
     private void AddProduct(ProductDto product)
+        => AddProduct(product, null);
+
+    private void AddProduct(ProductDto product, ProductUnitAdminDto? requestedUnit)
     {
         ClearMessages();
         if (!product.IsActive)
@@ -590,17 +661,109 @@ public partial class PosViewModel : PageViewModel
             return;
         }
 
-        var existing = CartLines.FirstOrDefault(item => item.ProductId == product.Id);
+        var units = _productUnits.GetValueOrDefault(product.Id, []);
+        var unit = requestedUnit ?? units.FirstOrDefault(item => item.IsDefaultSaleUnit) ?? units.FirstOrDefault();
+        if (unit is null)
+        {
+            ShowErrorKey("Error.product_unit_missing");
+            return;
+        }
+
+        var existing = CartLines.FirstOrDefault(item => item.ProductId == product.Id && item.SelectedUnit?.Id == unit.Id);
         if (existing is not null)
         {
             existing.IncrementQuantity();
         }
         else
         {
-            CartLines.Add(new CartLineViewModel(product, RecalculateTotals, RemoveCartLine));
+            CartLines.Add(new CartLineViewModel(product, units, unit, IsMeasuredProduct(product), RecalculateTotals, RemoveCartLine));
         }
 
         RecalculateTotals();
+    }
+
+    [RelayCommand]
+    private Task ScanBarcodeAsync() => RunAsync(async () =>
+    {
+        var barcode = BarcodeText.Trim();
+        if (barcode.Length == 0) return;
+        var match = await Api.FindProductByBarcodeAsync(barcode);
+        if (!_productUnits.ContainsKey(match.Product.Id)) _productUnits[match.Product.Id] = await Api.GetProductUnitsAsync(match.Product.Id);
+        AddProduct(match.Product, match.Unit);
+        BarcodeText = string.Empty;
+    });
+
+    [RelayCommand]
+    private Task HoldBillAsync() => RunAsync(async () =>
+    {
+        if (CartLines.Count == 0)
+        {
+            ShowErrorKey("Error.empty_cart");
+            return;
+        }
+        if (!Formatters.TryParseMoney(string.IsNullOrWhiteSpace(InvoiceDiscountText) ? "0" : InvoiceDiscountText, out var discount) || discount < 0)
+        {
+            ShowErrorKey("Error.discount_invalid");
+            return;
+        }
+        var lines = CartLines.Select(line => new SaleLineRequest(line.ProductId, line.SelectedUnit?.Id,
+            line.QuantityMilli, null, line.LineDiscountPaisa)).ToArray();
+        var held = await Api.HoldSaleAsync(new CreateHeldSaleRequest(SelectedCustomer?.Id, lines, discount,
+            string.IsNullOrWhiteSpace(SaleNotes) ? null : SaleNotes.Trim()));
+        ClearCart();
+        await ReloadHeldSalesAsync();
+        ShowStatusKey("Pos.HeldSuccess", held.HoldNumber);
+    });
+
+    [RelayCommand]
+    private Task ResumeHeldBillAsync() => RunAsync(async () =>
+    {
+        if (SelectedHeldSale is null) return;
+        var held = await Api.ResumeHeldSaleAsync(SelectedHeldSale.Id);
+        CartLines.Clear();
+        _activeHeldSaleId = held.Id;
+        foreach (var item in held.Items)
+        {
+            var product = _products.FirstOrDefault(value => value.Id == item.ProductId);
+            if (product is null) continue;
+            var units = _productUnits.GetValueOrDefault(product.Id, []);
+            var unit = units.FirstOrDefault(value => value.Id == item.ProductUnitId);
+            if (unit is null) continue;
+            var line = new CartLineViewModel(product, units, unit, IsMeasuredProduct(product), RecalculateTotals, RemoveCartLine)
+            {
+                QuantityText = Formatters.InputQuantity(item.QuantityMilli),
+                LineDiscountText = Formatters.InputMoney(item.LineDiscountPaisa)
+            };
+            CartLines.Add(line);
+        }
+        InvoiceDiscountText = Formatters.InputMoney(held.InvoiceDiscountPaisa);
+        SaleNotes = held.Notes ?? string.Empty;
+        SelectedCustomer = Customers.FirstOrDefault(item => item.Id == held.CustomerId) ?? Customers.FirstOrDefault();
+        RecalculateTotals();
+        ShowStatusKey("Pos.ResumedSuccess", held.HoldNumber);
+    });
+
+    [RelayCommand]
+    private Task VoidHeldBillAsync() => RunAsync(async () =>
+    {
+        if (SelectedHeldSale is null) return;
+        await Api.VoidHeldSaleAsync(SelectedHeldSale.Id);
+        ShowStatusKey("Pos.HeldVoided", SelectedHeldSale.Label);
+        SelectedHeldSale = null;
+        await ReloadHeldSalesAsync();
+    });
+
+    private async Task ReloadHeldSalesAsync()
+    {
+        var held = await Api.GetHeldSalesAsync();
+        HeldSales.Clear();
+        foreach (var item in held)
+        {
+            var customer = DisplayText.Customer(item.CustomerName);
+            HeldSales.Add(new HeldSaleOption(item.Id,
+                $"{item.HoldNumber} · {customer} · {Formatters.Money(item.GrandTotalPaisa)}"));
+        }
+        if (SelectedHeldSale is not null) SelectedHeldSale = HeldSales.FirstOrDefault(item => item.Id == SelectedHeldSale.Id);
     }
 
     private void RemoveCartLine(CartLineViewModel line)
@@ -608,6 +771,9 @@ public partial class PosViewModel : PageViewModel
         CartLines.Remove(line);
         RecalculateTotals();
     }
+
+    private bool IsMeasuredProduct(ProductDto product) => _bootstrap?.Units
+        .FirstOrDefault(item => item.Id == product.BaseUnitId)?.Dimension is "Mass" or "Volume";
 
     private PaymentMethodDto? SelectedDefaultMethod() =>
         PaymentMethods.FirstOrDefault(item => item.IsCashDrawer) ?? PaymentMethods.FirstOrDefault();

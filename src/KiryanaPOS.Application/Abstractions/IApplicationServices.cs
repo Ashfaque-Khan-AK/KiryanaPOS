@@ -20,6 +20,27 @@ public interface ICatalogService
     Task<IReadOnlyList<ProductDto>> GetProductsAsync(CancellationToken cancellationToken = default);
 
     Task<SaveProductResultDto> SaveProductAsync(SaveProductRequest request, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ProductUnitAdminDto>> GetProductUnitsAsync(Guid productId, CancellationToken cancellationToken = default);
+
+    Task<ProductBarcodeLookupDto> FindProductByBarcodeAsync(string barcode, CancellationToken cancellationToken = default);
+
+    Task<ProductUnitAdminDto> SaveProductUnitAsync(Guid productId, SaveProductUnitRequest request, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ProductBarcodeDto>> GetProductBarcodesAsync(Guid productId, Guid productUnitId, CancellationToken cancellationToken = default);
+
+    Task<ProductBarcodeDto> SaveProductBarcodeAsync(Guid productId, SaveProductBarcodeRequest request, CancellationToken cancellationToken = default);
+}
+
+public interface IInventoryService
+{
+    Task<IReadOnlyList<StockMovementDto>> GetMovementsAsync(Guid? productId, CancellationToken cancellationToken = default);
+    Task<StockAdjustmentResultDto> CreateAdjustmentAsync(CreateStockAdjustmentRequest request, CancellationToken cancellationToken = default);
+    Task<StockCountResultDto> ReconcileCountAsync(CreateStockCountRequest request, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<StockTransferDto>> GetTransfersAsync(CancellationToken cancellationToken = default);
+    Task<StockTransferResultDto> CreateTransferAsync(CreateStockTransferRequest request, CancellationToken cancellationToken = default);
+    Task<StockTransferResultDto> DispatchTransferAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<StockTransferResultDto> ReceiveTransferAsync(Guid id, CancellationToken cancellationToken = default);
 }
 
 public interface IPartyService
@@ -35,6 +56,8 @@ public interface IPartyService
     Task<SupplierDto> SaveSupplierAsync(SavePartyRequest request, CancellationToken cancellationToken = default);
 
     Task<PartyPaymentResultDto> PaySupplierAsync(PartyPaymentRequest request, CancellationToken cancellationToken = default);
+
+    Task<PartyPaymentReversalResultDto> ReversePaymentAsync(Guid paymentId, ReversePaymentRequest request, CancellationToken cancellationToken = default);
 }
 
 public interface ISalesService
@@ -45,7 +68,17 @@ public interface ISalesService
 
     Task<SaleDetailDto> CreateSaleAsync(CreateSaleRequest request, CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<HeldSaleListItemDto>> GetHeldSalesAsync(CancellationToken cancellationToken = default);
+
+    Task<HeldSaleDetailDto> HoldSaleAsync(CreateHeldSaleRequest request, CancellationToken cancellationToken = default);
+
+    Task<HeldSaleDetailDto> ResumeHeldSaleAsync(Guid id, CancellationToken cancellationToken = default);
+
+    Task VoidHeldSaleAsync(Guid id, CancellationToken cancellationToken = default);
+
     Task<SaleReturnResultDto> CreateSaleReturnAsync(CreateSaleReturnRequest request, CancellationToken cancellationToken = default);
+
+    Task<SaleReturnResultDto> ReverseSaleAsync(Guid id, ReverseSaleRequest request, CancellationToken cancellationToken = default);
 }
 
 public interface IPurchasingService
@@ -55,6 +88,12 @@ public interface IPurchasingService
     Task<PurchaseDetailDto> GetPurchaseAsync(Guid id, CancellationToken cancellationToken = default);
 
     Task<PurchaseDetailDto> CreatePurchaseAsync(CreatePurchaseRequest request, CancellationToken cancellationToken = default);
+
+    Task<PurchaseReturnResultDto> CreatePurchaseReturnAsync(CreatePurchaseReturnRequest request, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<PurchaseReturnListItemDto>> GetPurchaseReturnsAsync(CancellationToken cancellationToken = default);
+
+    Task<PurchaseReturnResultDto> ReversePurchaseReturnAsync(Guid id, ReversePurchaseReturnRequest request, CancellationToken cancellationToken = default);
 }
 
 public interface ICashService
@@ -66,6 +105,8 @@ public interface ICashService
     Task<CashStatusDto> CloseSessionAsync(CloseCashSessionRequest request, CancellationToken cancellationToken = default);
 
     Task<ExpenseDto> CreateExpenseAsync(CreateExpenseRequest request, CancellationToken cancellationToken = default);
+
+    Task<ExpenseDto> ReverseExpenseAsync(Guid id, ReverseExpenseRequest request, CancellationToken cancellationToken = default);
 }
 
 public interface IReportService
@@ -73,4 +114,13 @@ public interface IReportService
     Task<DashboardDto> GetDashboardAsync(CancellationToken cancellationToken = default);
 
     Task<ReportOverviewDto> GetReportAsync(DateOnly fromDate, DateOnly toDate, CancellationToken cancellationToken = default);
+}
+
+public interface IBackupService
+{
+    Task<IReadOnlyList<BackupHistoryDto>> GetBackupsAsync(CancellationToken cancellationToken = default);
+
+    Task<BackupHistoryDto> CreateBackupAsync(CancellationToken cancellationToken = default);
+
+    Task<BackupRestoreResultDto> RestoreBackupAsync(Guid backupId, CancellationToken cancellationToken = default);
 }

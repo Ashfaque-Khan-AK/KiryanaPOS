@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KiryanaPOS.Contracts.Catalog;
@@ -42,6 +43,11 @@ public partial class ProductsViewModel : PageViewModel
     public ObservableCollection<UnitDto> Units { get; } = [];
 
     public ObservableCollection<CategoryChoice> Categories { get; } = [];
+
+    public ObservableCollection<CategoryChoice> Brands { get; } = [];
+
+    public ObservableCollection<ProductUnitAdminDto> ProductUnits { get; } = [];
+    public ObservableCollection<ProductBarcodeDto> ProductBarcodes { get; } = [];
 
     [ObservableProperty]
     private string _searchText = string.Empty;
@@ -87,10 +93,50 @@ public partial class ProductsViewModel : PageViewModel
     private CategoryChoice? _selectedCategory;
 
     [ObservableProperty]
+    private CategoryChoice? _selectedBrand;
+
+    [ObservableProperty]
     private UnitDto? _selectedUnit;
 
     [ObservableProperty]
+    private UnitDto? _selectedPackagingUnit;
+
+    partial void OnSelectedPackagingUnitChanged(UnitDto? value)
+    {
+        if (value is null) return;
+        var existing = ProductUnits.FirstOrDefault(item => item.UnitId == value.Id);
+        EditorConversionNumerator = (existing?.ConversionNumerator ?? 1).ToString(CultureInfo.InvariantCulture);
+        EditorConversionDenominator = (existing?.ConversionDenominator ?? 1).ToString(CultureInfo.InvariantCulture);
+        EditorBarcode = existing?.Barcode ?? string.Empty;
+        EditorDefaultSaleUnit = existing?.IsDefaultSaleUnit ?? false;
+        EditorDefaultPurchaseUnit = existing?.IsDefaultPurchaseUnit ?? false;
+        EditorPackagingSalePrice = Formatters.InputMoney(existing?.SalePricePaisa ?? 0);
+        _ = ReloadBarcodesAsync();
+    }
+
+    [ObservableProperty]
+    private string _editorConversionNumerator = "1";
+
+    [ObservableProperty]
+    private string _editorConversionDenominator = "1";
+
+    [ObservableProperty]
+    private string _editorBarcode = string.Empty;
+
+    [ObservableProperty]
+    private string _newBarcode = string.Empty;
+
+    [ObservableProperty]
+    private bool _editorDefaultSaleUnit = true;
+
+    [ObservableProperty]
+    private bool _editorDefaultPurchaseUnit = true;
+
+    [ObservableProperty]
     private string _editorSalePrice = "0";
+
+    [ObservableProperty]
+    private string _editorPackagingSalePrice = "0";
 
     [ObservableProperty]
     private string _editorTaxRate = "0";
@@ -131,12 +177,21 @@ public partial class ProductsViewModel : PageViewModel
         EditorSku = string.Empty;
         EditorName = string.Empty;
         SelectedCategory = Categories.FirstOrDefault();
+        SelectedBrand = Brands.FirstOrDefault();
         SelectedUnit = Units.FirstOrDefault();
         EditorSalePrice = "0";
         EditorTaxRate = "0";
         EditorReorderLevel = "0";
         EditorOpeningQuantity = string.Empty;
         EditorOpeningCost = string.Empty;
+        EditorBarcode = string.Empty;
+        SelectedPackagingUnit = SelectedUnit;
+        EditorConversionNumerator = "1";
+        EditorConversionDenominator = "1";
+        EditorDefaultSaleUnit = true;
+        EditorDefaultPurchaseUnit = true;
+        ProductUnits.Clear();
+        ProductBarcodes.Clear();
         EditorIsActive = true;
         IsEditorOpen = true;
     }
@@ -176,17 +231,17 @@ public partial class ProductsViewModel : PageViewModel
         OnPropertyChanged(nameof(EditorTitle));
         var selectedCategoryId = SelectedCategory?.Id;
         var selectedUnitId = SelectedUnit?.Id;
-        RebuildLookupsPreservingSelection(selectedCategoryId, selectedUnitId);
+        RebuildLookupsPreservingSelection(selectedCategoryId, selectedUnitId, SelectedBrand?.Id);
         ProjectRows();
     }
 
     private async Task ReloadMasterDataAsync()
     {
         _bootstrap = await Api.GetBootstrapAsync();
-        RebuildLookupsPreservingSelection(SelectedCategory?.Id, SelectedUnit?.Id);
+        RebuildLookupsPreservingSelection(SelectedCategory?.Id, SelectedUnit?.Id, SelectedBrand?.Id);
     }
 
-    private void RebuildLookupsPreservingSelection(Guid? categoryId, Guid? unitId)
+    private void RebuildLookupsPreservingSelection(Guid? categoryId, Guid? unitId, Guid? brandId)
     {
         Categories.Clear();
         Categories.Add(new CategoryChoice(null, Loc.Get("Products.Uncategorized")));
@@ -199,6 +254,12 @@ public partial class ProductsViewModel : PageViewModel
         }
 
         SelectedCategory = Categories.FirstOrDefault(item => item.Id == categoryId) ?? Categories.FirstOrDefault();
+
+        Brands.Clear();
+        Brands.Add(new CategoryChoice(null, Loc.Get("Products.NoBrand")));
+        if (_bootstrap?.Brands is not null)
+            foreach (var brand in _bootstrap.Brands) Brands.Add(new CategoryChoice(brand.Id, brand.Name));
+        SelectedBrand = Brands.FirstOrDefault(item => item.Id == brandId) ?? Brands.FirstOrDefault();
 
         Units.Clear();
         if (_bootstrap is not null)
@@ -242,7 +303,7 @@ public partial class ProductsViewModel : PageViewModel
                 string.IsNullOrWhiteSpace(item.UnitSymbol) ? item.UnitName : $"{item.UnitName} ({item.UnitSymbol})",
                 Formatters.Money(item.SalePricePaisa),
                 Formatters.Money(item.AverageCostPaisa),
-                Formatters.QuantityWithUnit(item.StockQuantityMilli, item.UnitSymbol),
+                Formatters.QuantityWithUnit(item.StockQuantityMilli, item.BaseUnitSymbol),
                 Formatters.Money(item.StockValuePaisa),
                 Formatters.Rate(item.TaxRateBasisPoints),
                 item.IsLowStock));
@@ -260,6 +321,7 @@ public partial class ProductsViewModel : PageViewModel
         EditorSku = product.Sku;
         EditorName = product.Name;
         SelectedCategory = Categories.FirstOrDefault(item => item.Id == product.CategoryId) ?? Categories.FirstOrDefault();
+        SelectedBrand = Brands.FirstOrDefault(item => item.Id == product.BrandId) ?? Brands.FirstOrDefault();
         SelectedUnit = Units.FirstOrDefault(item => item.Id == product.BaseUnitId) ?? Units.FirstOrDefault();
         EditorSalePrice = Formatters.InputMoney(product.SalePricePaisa);
         EditorTaxRate = Formatters.InputRate(product.TaxRateBasisPoints);
@@ -267,7 +329,82 @@ public partial class ProductsViewModel : PageViewModel
         EditorOpeningQuantity = string.Empty;
         EditorOpeningCost = string.Empty;
         EditorIsActive = product.IsActive;
+        _ = LoadProductUnitsAsync(product);
         IsEditorOpen = true;
+    }
+
+    private async Task LoadProductUnitsAsync(ProductDto product)
+    {
+        try
+        {
+            var units = await Api.GetProductUnitsAsync(product.Id);
+            ProductUnits.Clear();
+            foreach (var item in units) ProductUnits.Add(item);
+            var defaultUnit = units.FirstOrDefault(item => item.Id == product.DefaultProductUnitId) ?? units.FirstOrDefault();
+            if (defaultUnit is not null)
+            {
+                SelectedPackagingUnit = Units.FirstOrDefault(item => item.Id == defaultUnit.UnitId);
+                EditorConversionNumerator = defaultUnit.ConversionNumerator.ToString(CultureInfo.InvariantCulture);
+                EditorConversionDenominator = defaultUnit.ConversionDenominator.ToString(CultureInfo.InvariantCulture);
+                EditorSalePrice = Formatters.InputMoney(defaultUnit.SalePricePaisa);
+                EditorBarcode = defaultUnit.Barcode ?? string.Empty;
+                var baseUnit = units.FirstOrDefault(item => item.UnitId == product.BaseUnitId);
+                if (baseUnit is not null) EditorSalePrice = Formatters.InputMoney(baseUnit.SalePricePaisa);
+                EditorDefaultSaleUnit = defaultUnit.IsDefaultSaleUnit;
+                EditorDefaultPurchaseUnit = defaultUnit.IsDefaultPurchaseUnit;
+            }
+        }
+        catch (Exception exception) { ShowError(exception); }
+    }
+
+    [RelayCommand]
+    private async Task SaveProductUnitAsync()
+    {
+        if (_editingId is not { } productId || SelectedPackagingUnit is null) return;
+        if (!long.TryParse(EditorConversionNumerator, NumberStyles.None, CultureInfo.InvariantCulture, out var numerator)
+            || !long.TryParse(EditorConversionDenominator, NumberStyles.None, CultureInfo.InvariantCulture, out var denominator)
+            || numerator <= 0 || denominator <= 0 || !Formatters.TryParseMoney(EditorPackagingSalePrice, out var price))
+        {
+            ShowErrorKey("Validation.QuantityInvalid");
+            return;
+        }
+        await RunAsync(async () =>
+        {
+            var existing = ProductUnits.FirstOrDefault(item => item.UnitId == SelectedPackagingUnit.Id);
+            await Api.SaveProductUnitAsync(productId, new SaveProductUnitRequest(existing?.Id, SelectedPackagingUnit.Id,
+                numerator, denominator, EditorDefaultSaleUnit, EditorDefaultPurchaseUnit, price,
+                string.IsNullOrWhiteSpace(EditorBarcode) ? null : EditorBarcode.Trim(), "Internal"));
+            var product = _products.FirstOrDefault(item => item.Id == productId);
+            if (product is not null) await LoadProductUnitsAsync(product);
+            await ReloadBarcodesAsync();
+            ShowStatusKey("Products.Saved", EditorSku, EditorName);
+        });
+    }
+
+    [RelayCommand]
+    private Task AddBarcodeAsync() => RunAsync(async () =>
+    {
+        if (_editingId is not { } productId || SelectedPackagingUnit is null || string.IsNullOrWhiteSpace(NewBarcode)) return;
+        var productUnit = ProductUnits.FirstOrDefault(item => item.UnitId == SelectedPackagingUnit.Id);
+        if (productUnit is null)
+        {
+            ShowErrorKey("Products.SaveUnitFirst");
+            return;
+        }
+        var isPrimary = ProductBarcodes.All(item => !item.IsActive || !item.IsPrimary);
+        await Api.SaveProductBarcodeAsync(productId, new SaveProductBarcodeRequest(null, productUnit.Id, NewBarcode.Trim(), "Internal", isPrimary));
+        NewBarcode = string.Empty;
+        await ReloadBarcodesAsync();
+        ShowStatusKey("Products.Saved", EditorSku, EditorName);
+    });
+
+    private async Task ReloadBarcodesAsync()
+    {
+        ProductBarcodes.Clear();
+        if (_editingId is not { } productId || SelectedPackagingUnit is null) return;
+        var productUnit = ProductUnits.FirstOrDefault(item => item.UnitId == SelectedPackagingUnit.Id);
+        if (productUnit is null) return;
+        foreach (var barcode in await Api.GetProductBarcodesAsync(productId, productUnit.Id)) ProductBarcodes.Add(barcode);
     }
 
     private void CloseEditor()
@@ -337,12 +474,6 @@ public partial class ProductsViewModel : PageViewModel
                 return false;
             }
 
-            if (openingQuantity > 0 && openingCost <= 0)
-            {
-                errorKey = "Validation.OpeningCostRequired";
-                return false;
-            }
-
             if (openingQuantity == 0 && openingCost > 0)
             {
                 errorKey = "Validation.OpeningQuantityRequired";
@@ -361,7 +492,9 @@ public partial class ProductsViewModel : PageViewModel
             reorderLevel,
             EditorIsActive,
             openingQuantity,
-            openingCost);
+            openingCost,
+            SelectedBrand?.Id,
+            string.IsNullOrWhiteSpace(EditorBarcode) ? null : EditorBarcode.Trim());
         return true;
     }
 }

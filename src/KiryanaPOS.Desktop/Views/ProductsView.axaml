@@ -4,6 +4,7 @@
              xmlns:loc="using:KiryanaPOS.Desktop.Localization"
              xmlns:views="using:KiryanaPOS.Desktop.Views"
              xmlns:common="using:KiryanaPOS.Contracts.Common"
+             xmlns:catalog="using:KiryanaPOS.Contracts.Catalog"
              x:Class="KiryanaPOS.Desktop.Views.ProductsView"
              x:DataType="vm:ProductsViewModel">
   <Grid RowDefinitions="Auto,*" RowSpacing="14">
@@ -79,7 +80,7 @@
             <StackPanel Spacing="12" IsVisible="{Binding IsEditorOpen}">
               <TextBlock Text="{Binding EditorTitle}" Classes="sectionTitle" />
 
-              <Grid ColumnDefinitions="*,*" ColumnSpacing="10" RowDefinitions="Auto,Auto" RowSpacing="10">
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="10" RowDefinitions="Auto,Auto,Auto" RowSpacing="10">
                 <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4">
                   <loc:LocalizedText Key="Products.Sku" Classes="label" />
                   <TextBox Text="{Binding EditorSku, Mode=TwoWay}" />
@@ -131,7 +132,47 @@
                     <loc:LocalizedText Key="Products.Active" />
                   </CheckBox>
                 </StackPanel>
+                <StackPanel Grid.Row="2" Grid.Column="0" Spacing="4" IsVisible="{Binding IsNewProduct}">
+                  <loc:LocalizedText Key="Products.Barcode" Classes="label" />
+                  <TextBox Text="{Binding EditorBarcode, Mode=TwoWay}" />
+                </StackPanel>
+                <StackPanel Grid.Row="2" Grid.Column="1" Spacing="4">
+                  <loc:LocalizedText Key="Products.Brand" Classes="label" />
+                  <ComboBox ItemsSource="{Binding Brands}" SelectedItem="{Binding SelectedBrand, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                    <ComboBox.ItemTemplate><DataTemplate x:DataType="vm:CategoryChoice"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
+                  </ComboBox>
+                </StackPanel>
               </Grid>
+
+              <Border Classes="soft" IsVisible="{Binding !IsNewProduct}">
+                <StackPanel Spacing="8">
+                  <loc:LocalizedText Key="Products.PackagingUnits" Classes="sectionTitle" />
+                  <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                    <StackPanel Spacing="3"><loc:LocalizedText Key="Products.Unit" Classes="label"/><ComboBox ItemsSource="{Binding Units}" SelectedItem="{Binding SelectedPackagingUnit}" HorizontalAlignment="Stretch"><ComboBox.ItemTemplate><DataTemplate x:DataType="common:UnitDto"><TextBlock Text="{Binding Name}"/></DataTemplate></ComboBox.ItemTemplate></ComboBox></StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Products.Conversion" Classes="label"/><TextBox Text="{Binding EditorConversionNumerator}"/></StackPanel>
+                    <StackPanel Grid.Column="2" Spacing="3"><loc:LocalizedText Key="Products.Divisor" Classes="label"/><TextBox Text="{Binding EditorConversionDenominator}"/></StackPanel>
+                  </Grid>
+                  <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                    <StackPanel Spacing="3"><loc:LocalizedText Key="Products.SalePrice" Classes="label"/><TextBox Text="{Binding EditorPackagingSalePrice}"/></StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Products.Barcode" Classes="label"/><TextBox Text="{Binding EditorBarcode}"/></StackPanel>
+                  </Grid>
+                  <StackPanel Orientation="Horizontal" Spacing="14">
+                    <CheckBox IsChecked="{Binding EditorDefaultSaleUnit}"><loc:LocalizedText Key="Products.DefaultSaleUnit"/></CheckBox>
+                    <CheckBox IsChecked="{Binding EditorDefaultPurchaseUnit}"><loc:LocalizedText Key="Products.DefaultPurchaseUnit"/></CheckBox>
+                  </StackPanel>
+                  <Button Classes="secondary" Command="{Binding SaveProductUnitCommand}" HorizontalAlignment="Left"><loc:LocalizedText Key="Products.SaveUnit"/></Button>
+                  <ItemsControl ItemsSource="{Binding ProductUnits}">
+                    <ItemsControl.ItemTemplate><DataTemplate x:DataType="catalog:ProductUnitAdminDto"><TextBlock Text="{Binding UnitName}" Classes="muted"/></DataTemplate></ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBox Text="{Binding NewBarcode}" />
+                    <Button Grid.Column="1" Classes="secondary" Command="{Binding AddBarcodeCommand}"><loc:LocalizedText Key="Products.AddBarcode"/></Button>
+                  </Grid>
+                  <ItemsControl ItemsSource="{Binding ProductBarcodes}">
+                    <ItemsControl.ItemTemplate><DataTemplate x:DataType="catalog:ProductBarcodeDto"><TextBlock Text="{Binding Barcode}" Classes="muted"/></DataTemplate></ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Border>
 
               <StackPanel Spacing="8" IsVisible="{Binding IsNewProduct}">
                 <loc:LocalizedText Key="Products.OpeningNote" Classes="muted" TextWrapping="Wrap" />

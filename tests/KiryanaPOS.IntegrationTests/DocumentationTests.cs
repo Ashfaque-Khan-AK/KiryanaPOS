@@ -21,8 +21,8 @@ public sealed class DocumentationTests
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(65, documentedTables.Length);
-        Assert.Equal(65, documentedTables.Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(66, documentedTables.Length);
+        Assert.Equal(66, documentedTables.Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(expectedTables, documentedTables);
 
         foreach (var table in expectedTables)

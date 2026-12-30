@@ -4,6 +4,7 @@ using KiryanaPOS.Application.Sales;
 using KiryanaPOS.Contracts.Sales;
 using KiryanaPOS.Domain.Catalog;
 using KiryanaPOS.Domain.Common;
+using KiryanaPOS.Domain.Core;
 using KiryanaPOS.Domain.Finance;
 using KiryanaPOS.Domain.Inventory;
 using KiryanaPOS.Domain.Parties;
@@ -27,8 +28,10 @@ public sealed class SalesService : ISalesService
     public async Task<IReadOnlyList<SaleListItemDto>> GetSalesAsync(CancellationToken cancellationToken = default)
     {
         var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
-        return await _db.Sales
-            .Where(sale => sale.StoreId == context.Store.Id)
+        var query = _db.Sales.Where(sale => sale.StoreId == context.Store.Id);
+        if (_db.CurrentUserId is not null && !await PostingPermissions.HasAsync(_db, context.Operator, "sales.view.all", cancellationToken))
+            query = query.Where(sale => sale.SoldByUserId == context.Operator.Id);
+        return await query
             .OrderByDescending(sale => sale.SaleDateUtc)
             .ThenByDescending(sale => sale.Id)
             .Take(250)
@@ -51,6 +54,9 @@ public sealed class SalesService : ISalesService
         var sale = await _db.Sales.FirstOrDefaultAsync(
             item => item.Id == id && item.StoreId == context.Store.Id,
             cancellationToken) ?? throw AppException.NotFound("Sale was not found.");
+        if (_db.CurrentUserId is not null && sale.SoldByUserId != context.Operator.Id
+            && !await PostingPermissions.HasAsync(_db, context.Operator, "sales.view.all", cancellationToken))
+            throw AppException.NotFound("Sale was not found.");
 
         var customer = sale.CustomerId is { } customerId
             ? await _db.Customers.FirstOrDefaultAsync(item => item.Id == customerId, cancellationToken)
@@ -169,6 +175,45 @@ public sealed class SalesService : ISalesService
 
         await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
         var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        HeldSale? resumedHold = null;
+        if (_db.CurrentUserId is not null)
+        {
+            if (request.HeldSaleId is not null)
+                await PostingPermissions.RequireAsync(_db, context.Operator, "sales.hold", cancellationToken);
+            else
+            {
+                if (request.Items.Any(item => item.LineDiscountPaisa > 0))
+                    await PostingPermissions.RequireAsync(_db, context.Operator, "sales.discount.item", cancellationToken);
+                if (request.InvoiceDiscountPaisa > 0)
+                    await PostingPermissions.RequireAsync(_db, context.Operator, "sales.discount.bill", cancellationToken);
+                if (request.Items.Any(item => item.UnitPricePaisa is not null))
+                    await PostingPermissions.RequireAsync(_db, context.Operator, "sales.price.override", cancellationToken);
+            }
+        }
+        if (request.HeldSaleId is { } heldId)
+        {
+            resumedHold = await _db.HeldSales.FirstOrDefaultAsync(item => item.Id == heldId
+                && item.StoreId == context.Store.Id && item.BranchId == context.Branch.Id, cancellationToken)
+                ?? throw AppException.NotFound("Held bill was not found.");
+            if (resumedHold.Status != HeldSaleStatus.Resumed || resumedHold.ExpiresAtUtc <= DateTimeOffset.UtcNow
+                || (_db.CurrentUserId is not null && resumedHold.HeldByUserId != context.Operator.Id
+                    && !await PostingPermissions.HasAsync(_db, context.Operator, "sales.view.all", cancellationToken)))
+                throw AppException.Validation("held_sale_invalid", "Resume an active held bill before completing it.");
+
+            var heldItems = await _db.HeldSaleItems.Where(item => item.HeldSaleId == resumedHold.Id)
+                .OrderBy(item => item.LineNumber).ToListAsync(cancellationToken);
+            if (heldItems.Count == 0)
+                throw AppException.Validation("held_sale_invalid", "The held bill has no sale lines.");
+            var lineDiscountTotal = heldItems.Sum(item => item.DiscountPaisa);
+            request = request with
+            {
+                CustomerId = resumedHold.CustomerId,
+                Items = heldItems.Select(item => new SaleLineRequest(item.ProductId, item.ProductUnitId,
+                    item.QuantityMilli, item.UnitPricePaisa, item.DiscountPaisa)).ToArray(),
+                InvoiceDiscountPaisa = Math.Max(0, resumedHold.DiscountPaisa - lineDiscountTotal),
+                Notes = request.Notes ?? resumedHold.Notes
+            };
+        }
         var now = DateTimeOffset.UtcNow;
 
         Customer? customer = null;
@@ -187,6 +232,7 @@ public sealed class SalesService : ISalesService
                 line.LineDiscountPaisa,
                 line.Product.TaxRateBasisPoints)).ToList(),
             request.InvoiceDiscountPaisa);
+        await EnforceDiscountLimitAsync(context.Operator, calculation, cancellationToken);
 
         var paidTotal = checked(tenders.Sum(tender => tender.AmountPaisa));
         if (paidTotal > calculation.GrandTotalPaisa)
@@ -242,6 +288,8 @@ public sealed class SalesService : ISalesService
         var availableAdvance = customer is null ? 0 : Math.Max(0, -customer.BalancePaisa);
         var advanceApplied = Math.Min(availableAdvance, due);
         var credit = checked(due - advanceApplied);
+        if (credit > 0 && _db.CurrentUserId is not null)
+            await PostingPermissions.RequireAsync(_db, context.Operator, "customers.credit.create", cancellationToken);
         if (credit > 0)
         {
             if (customer is null)
@@ -366,6 +414,8 @@ public sealed class SalesService : ISalesService
                 GrossAmountPaisa = calc.GrossAmountPaisa,
                 LineDiscountPaisa = calc.LineDiscountPaisa,
                 NetAmountPaisa = calc.NetAmountPaisa,
+                InvoiceDiscountSharePaisa = calc.InvoiceDiscountSharePaisa,
+                NetRevenuePaisa = calc.NetRevenuePaisa,
                 TaxRateBasisPoints = line.Product.TaxRateBasisPoints,
                 TaxPaisa = calc.TaxPaisa,
                 LineTotalPaisa = calc.LineTotalPaisa,
@@ -581,11 +631,176 @@ public sealed class SalesService : ISalesService
             customer.UpdatedByUserId = context.Operator.Id;
         }
 
+        if (resumedHold is not null)
+        {
+            resumedHold.Status = HeldSaleStatus.Completed;
+            resumedHold.UpdatedAtUtc = now;
+            resumedHold.UpdatedByUserId = context.Operator.Id;
+        }
+
         PostingSupport.AddAudit(_db, context, "sale.post", nameof(Sale), sale.Id, $"{saleNumber}: {sale.GrandTotalPaisa} paisa");
         await _db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         return await GetSaleAsync(sale.Id, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<HeldSaleListItemDto>> GetHeldSalesAsync(CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var query = _db.HeldSales.Where(item => item.StoreId == context.Store.Id && item.BranchId == context.Branch.Id
+            && (item.Status == HeldSaleStatus.Held || item.Status == HeldSaleStatus.Resumed));
+        if (_db.CurrentUserId is not null && !await PostingPermissions.HasAsync(_db, context.Operator, "sales.view.all", cancellationToken))
+            query = query.Where(item => item.HeldByUserId == context.Operator.Id);
+        var now = DateTimeOffset.UtcNow;
+        var holds = (await query.OrderByDescending(item => item.HeldAtUtc).Take(100).ToListAsync(cancellationToken))
+            .Where(item => item.ExpiresAtUtc is null || item.ExpiresAtUtc > now).ToList();
+        if (holds.Count == 0) return [];
+        var customerIds = holds.Where(item => item.CustomerId.HasValue).Select(item => item.CustomerId!.Value).Distinct().ToArray();
+        var customerNames = await _db.Customers.Where(item => customerIds.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
+        var holdIds = holds.Select(item => item.Id).ToArray();
+        var counts = await _db.HeldSaleItems.Where(item => holdIds.Contains(item.HeldSaleId))
+            .GroupBy(item => item.HeldSaleId).Select(group => new { Id = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(item => item.Id, item => item.Count, cancellationToken);
+        return holds.Select(item => new HeldSaleListItemDto(item.Id, item.HoldNumber, item.HeldAtUtc, item.CustomerId,
+            item.CustomerId is { } customerId ? customerNames.GetValueOrDefault(customerId) : null,
+            item.GrandTotalPaisa, item.Status.ToString(), counts.GetValueOrDefault(item.Id))).ToArray();
+    }
+
+    public async Task<HeldSaleDetailDto> HoldSaleAsync(CreateHeldSaleRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Items is null || request.Items.Count == 0 || request.Items.Count > 200 || request.InvoiceDiscountPaisa < 0
+            || request.Notes?.Length > 1000)
+            throw AppException.Validation("held_sale_invalid", "A held bill needs valid lines, discount and notes.");
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        if (_db.CurrentUserId is not null)
+        {
+            await PostingPermissions.RequireAsync(_db, context.Operator, "sales.hold", cancellationToken);
+            if (request.Items.Any(item => item.LineDiscountPaisa > 0))
+                await PostingPermissions.RequireAsync(_db, context.Operator, "sales.discount.item", cancellationToken);
+            if (request.InvoiceDiscountPaisa > 0)
+                await PostingPermissions.RequireAsync(_db, context.Operator, "sales.discount.bill", cancellationToken);
+            if (request.Items.Any(item => item.UnitPricePaisa is not null))
+                await PostingPermissions.RequireAsync(_db, context.Operator, "sales.price.override", cancellationToken);
+        }
+        if (request.CustomerId is { } customerId && !await _db.Customers.AnyAsync(item => item.Id == customerId
+            && item.StoreId == context.Store.Id && !item.IsDeleted && item.IsActive, cancellationToken))
+            throw AppException.Validation("customer_invalid", "Select an active customer.");
+        var now = DateTimeOffset.UtcNow;
+        var resolved = await ResolveSaleLinesAsync(context,
+            new CreateSaleRequest(request.CustomerId, request.Items, request.InvoiceDiscountPaisa, [], request.Notes), now, cancellationToken);
+        var calculation = SaleCalculator.Calculate(resolved.Select(line => new SaleCalculationLine(line.QuantityMilli,
+            line.UnitPricePaisa, line.LineDiscountPaisa, line.Product.TaxRateBasisPoints)).ToList(), request.InvoiceDiscountPaisa);
+        await EnforceDiscountLimitAsync(context.Operator, calculation, cancellationToken);
+        var hold = new HeldSale
+        {
+            StoreId = context.Store.Id, BranchId = context.Branch.Id,
+            HoldNumber = $"HOLD-{now:yyMMdd-HHmmss}-{Guid.NewGuid():N}"[..25].ToUpperInvariant(),
+            CustomerId = request.CustomerId, HeldByUserId = context.Operator.Id, HeldAtUtc = now,
+            ExpiresAtUtc = now.AddDays(14), Status = HeldSaleStatus.Held,
+            SubtotalPaisa = calculation.SubtotalPaisa,
+            DiscountPaisa = checked(calculation.LineDiscountTotalPaisa + calculation.InvoiceDiscountPaisa),
+            TaxPaisa = calculation.TaxTotalPaisa, GrandTotalPaisa = calculation.GrandTotalPaisa,
+            Notes = Clean(request.Notes), CreatedAtUtc = now, CreatedByUserId = context.Operator.Id, RowVersion = 1
+        };
+        _db.HeldSales.Add(hold);
+        for (var i = 0; i < resolved.Count; i++)
+        {
+            var line = resolved[i];
+            var calculated = calculation.Lines[i];
+            _db.HeldSaleItems.Add(new HeldSaleItem
+            {
+                HeldSaleId = hold.Id, LineNumber = i + 1, ProductId = line.Product.Id, ProductUnitId = line.ProductUnit.Id,
+                ProductNameSnapshot = line.Product.Name, UnitNameSnapshot = line.Unit.Name,
+                QuantityMilli = line.QuantityMilli, BaseQuantityMilli = line.BaseQuantityMilli,
+                UnitPricePaisa = line.UnitPricePaisa, DiscountPaisa = calculated.LineDiscountPaisa,
+                TaxRateBasisPoints = line.Product.TaxRateBasisPoints, TaxPaisa = calculated.TaxPaisa,
+                LineTotalPaisa = calculated.LineTotalPaisa, CreatedAtUtc = now, CreatedByUserId = context.Operator.Id, RowVersion = 1
+            });
+        }
+        PostingSupport.AddAudit(_db, context, "sale.hold", nameof(HeldSale), hold.Id, hold.HoldNumber);
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return await GetHeldSaleCoreAsync(context, hold, cancellationToken);
+    }
+
+    public async Task<HeldSaleDetailDto> ResumeHeldSaleAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        if (_db.CurrentUserId is not null) await PostingPermissions.RequireAsync(_db, context.Operator, "sales.hold", cancellationToken);
+        var hold = await FindHeldSaleAsync(context, id, cancellationToken);
+        if (hold.Status is not (HeldSaleStatus.Held or HeldSaleStatus.Resumed)
+            || hold.ExpiresAtUtc is { } expires && expires <= DateTimeOffset.UtcNow)
+            throw AppException.Validation("held_sale_expired", "This held bill is no longer available.");
+        if (_db.CurrentUserId is not null && hold.HeldByUserId != context.Operator.Id
+            && !await PostingPermissions.HasAsync(_db, context.Operator, "sales.view.all", cancellationToken))
+            throw AppException.NotFound("Held bill was not found.");
+        hold.Status = HeldSaleStatus.Resumed;
+        hold.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        hold.UpdatedByUserId = context.Operator.Id;
+        PostingSupport.AddAudit(_db, context, "sale.resume", nameof(HeldSale), hold.Id, hold.HoldNumber);
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return await GetHeldSaleCoreAsync(context, hold, cancellationToken);
+    }
+
+    public async Task VoidHeldSaleAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        if (_db.CurrentUserId is not null) await PostingPermissions.RequireAsync(_db, context.Operator, "sales.hold", cancellationToken);
+        var hold = await FindHeldSaleAsync(context, id, cancellationToken);
+        if (hold.Status is not (HeldSaleStatus.Held or HeldSaleStatus.Resumed))
+            throw AppException.Validation("held_sale_invalid", "Only an active held bill can be voided.");
+        if (_db.CurrentUserId is not null && hold.HeldByUserId != context.Operator.Id
+            && !await PostingPermissions.HasAsync(_db, context.Operator, "sales.view.all", cancellationToken))
+            throw AppException.NotFound("Held bill was not found.");
+        hold.Status = HeldSaleStatus.Voided;
+        hold.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        hold.UpdatedByUserId = context.Operator.Id;
+        PostingSupport.AddAudit(_db, context, "sale.hold_void", nameof(HeldSale), hold.Id, hold.HoldNumber);
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private async Task<HeldSale> FindHeldSaleAsync(PostingContext context, Guid id, CancellationToken cancellationToken) =>
+        await _db.HeldSales.FirstOrDefaultAsync(item => item.Id == id && item.StoreId == context.Store.Id && item.BranchId == context.Branch.Id, cancellationToken)
+        ?? throw AppException.NotFound("Held bill was not found.");
+
+    private async Task<HeldSaleDetailDto> GetHeldSaleCoreAsync(PostingContext context, HeldSale hold, CancellationToken cancellationToken)
+    {
+        var customerName = hold.CustomerId is { } customerId
+            ? await _db.Customers.Where(item => item.Id == customerId).Select(item => item.Name).FirstOrDefaultAsync(cancellationToken)
+            : null;
+        var items = await _db.HeldSaleItems.Where(item => item.HeldSaleId == hold.Id).OrderBy(item => item.LineNumber)
+            .Select(item => new HeldSaleLineDto(item.ProductId, item.ProductUnitId, item.ProductNameSnapshot,
+                item.UnitNameSnapshot, item.QuantityMilli, item.UnitPricePaisa, item.DiscountPaisa, item.TaxPaisa, item.LineTotalPaisa))
+            .ToListAsync(cancellationToken);
+        var lineDiscount = items.Sum(item => item.LineDiscountPaisa);
+        return new HeldSaleDetailDto(hold.Id, hold.HoldNumber, hold.CustomerId, hold.Notes,
+            Math.Max(0, hold.DiscountPaisa - lineDiscount), hold.GrandTotalPaisa, hold.Status.ToString(), hold.HeldAtUtc, items);
+    }
+
+    public async Task<SaleReturnResultDto> ReverseSaleAsync(Guid id, ReverseSaleRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        if (_db.CurrentUserId is not null)
+            await PostingPermissions.RequireAsync(_db, context.Operator, "sales.cancel", cancellationToken);
+        var sale = await GetSaleAsync(id, cancellationToken);
+        if (!string.Equals(sale.Status, SaleStatus.Posted.ToString(), StringComparison.OrdinalIgnoreCase))
+            throw AppException.Validation("sale_not_returnable", "Only a posted sale can be reversed.");
+        var lines = sale.Items.Where(item => item.ReturnableQuantityMilli > 0)
+            .Select(item => new SaleReturnLineRequest(item.Id, item.ReturnableQuantityMilli, true)).ToArray();
+        if (lines.Length == 0)
+            throw AppException.Validation("sale_fully_returned", "This sale has no remaining quantity to reverse.");
+        return await CreateSaleReturnAsync(new CreateSaleReturnRequest(id, lines,
+            Clean(request.Reason) ?? "Full sale reversal", request.RefundMethodId,
+            Clean(request.RefundReferenceNumber), Clean(request.Notes)), cancellationToken);
     }
 
     public async Task<SaleReturnResultDto> CreateSaleReturnAsync(CreateSaleReturnRequest request, CancellationToken cancellationToken = default)
@@ -626,7 +841,7 @@ public sealed class SalesService : ISalesService
         var saleItemsById = saleItems.ToDictionary(item => item.Id);
 
         var priorReturns = await _db.SaleReturns
-            .Where(item => item.OriginalSaleId == sale.Id && item.Status == ReturnStatus.Posted)
+            .Where(item => item.OriginalSaleId == sale.Id && item.Status == ReturnStatus.Posted && item.ReversalOfSaleReturnId == null)
             .OrderBy(item => item.ReturnDateUtc)
             .ThenBy(item => item.Id)
             .ToListAsync(cancellationToken);
@@ -647,6 +862,8 @@ public sealed class SalesService : ISalesService
         var priorQty = new Dictionary<Guid, long>();
         var priorDiscountAllocated = new Dictionary<Guid, long>();
         var priorLineDiscount = new Dictionary<Guid, long>();
+        var priorTax = new Dictionary<Guid, long>();
+        var priorCostAllocated = new Dictionary<Guid, long>();
 
         foreach (var priorReturn in priorReturns)
         {
@@ -668,6 +885,14 @@ public sealed class SalesService : ISalesService
                 priorDiscountAllocated[original.Id] = allocated + currentShare;
                 priorQty[original.Id] = after;
                 priorLineDiscount[original.Id] = priorLineDiscount.GetValueOrDefault(original.Id) + priorItem.LineDiscountPaisa;
+                priorTax[original.Id] = priorTax.GetValueOrDefault(original.Id) + priorItem.TaxPaisa;
+
+                var costBefore = priorCostAllocated.GetValueOrDefault(original.Id);
+                var remainingCost = Math.Max(0, original.CostOfGoodsSoldPaisa - costBefore);
+                var costShare = after >= original.QuantityMilli
+                    ? remainingCost
+                    : Math.Min(remainingCost, WeightedAverageCost.ValuePaisa(priorItem.BaseQuantityMilli, original.UnitCostMicroPaisa));
+                priorCostAllocated[original.Id] = costBefore + costShare;
             }
         }
 
@@ -739,7 +964,10 @@ public sealed class SalesService : ISalesService
             }
 
             var net = checked(gross - lineDiscount);
-            var tax = MoneyMath.TaxAmount(net, original.TaxRateBasisPoints);
+            var remainingTax = Math.Max(0, original.TaxPaisa - priorTax.GetValueOrDefault(original.Id));
+            var tax = afterQty == original.QuantityMilli
+                ? remainingTax
+                : Math.Min(remainingTax, MoneyMath.TaxAmount(net, original.TaxRateBasisPoints));
             var netRevenue = checked(net - invoiceDiscountShare);
             if (netRevenue < 0)
             {
@@ -748,9 +976,12 @@ public sealed class SalesService : ISalesService
             }
 
             var restock = requestLine.RestockInventory && product.IsStockTracked;
-            var restoredCost = restock
-                ? WeightedAverageCost.ValuePaisa(baseQuantity, original.UnitCostMicroPaisa)
-                : 0;
+            var allocatedCost = priorCostAllocated.GetValueOrDefault(original.Id);
+            var remainingCost = Math.Max(0, original.CostOfGoodsSoldPaisa - allocatedCost);
+            var costShare = afterQty == original.QuantityMilli
+                ? remainingCost
+                : Math.Min(remainingCost, WeightedAverageCost.ValuePaisa(baseQuantity, original.UnitCostMicroPaisa));
+            var restoredCost = restock ? costShare : 0;
 
             subtotal = checked(subtotal + netRevenue);
             taxTotal = checked(taxTotal + tax);
@@ -759,6 +990,8 @@ public sealed class SalesService : ISalesService
             priorQty[original.Id] = afterQty;
             priorDiscountAllocated[original.Id] = allocatedDiscount + invoiceDiscountShare;
             priorLineDiscount[original.Id] = priorLineDiscount.GetValueOrDefault(original.Id) + lineDiscount;
+            priorTax[original.Id] = priorTax.GetValueOrDefault(original.Id) + tax;
+            priorCostAllocated[original.Id] = allocatedCost + costShare;
 
             returnPlans.Add(new ReturnLinePlan(
                 original,
@@ -788,14 +1021,19 @@ public sealed class SalesService : ISalesService
             refundMethod = await _db.PaymentMethods.FirstOrDefaultAsync(
                 item => item.Id == refundMethodId && item.StoreId == context.Store.Id && !item.IsDeleted && item.IsActive,
                 cancellationToken) ?? throw AppException.Validation("payment_method_invalid", "Select an active refund method.");
+
+            // External refunds can never return more cash/value than the customer actually
+            // tendered on the original sale, less any value already refunded externally.
+            // Any excess return value automatically becomes customer credit/advance.
+            var originalExternalValue = checked(sale.PaidTotalPaisa + sale.AdvanceAppliedPaisa);
+            var refundCapacity = Math.Max(0, Math.Min(sale.GrandTotalPaisa, originalExternalValue) - priorReturns.Sum(item => item.RefundedPaisa));
+            refunded = Math.Min(grandTotal, refundCapacity);
+            credit = checked(grandTotal - refunded);
             refundReference = Clean(request.RefundReferenceNumber);
-            if (refundMethod.RequiresReference && refundReference is null)
+            if (refunded > 0 && refundMethod.RequiresReference && refundReference is null)
             {
                 throw AppException.Validation("reference_required", $"A reference is required for {refundMethod.Name}.");
             }
-
-            refunded = grandTotal;
-            credit = 0;
         }
         else
         {
@@ -805,6 +1043,11 @@ public sealed class SalesService : ISalesService
 
         if (credit > 0 && customer is null)
         {
+            if (request.RefundMethodId is not null && refunded < grandTotal)
+            {
+                throw AppException.Validation("refund_exceeds_paid_amount", "Refund cannot exceed the amount originally paid by this walk-in customer.");
+            }
+
             throw AppException.Validation("walk_in_refund_required", "A walk-in return must be refunded in full using a refund method.");
         }
 
@@ -883,6 +1126,8 @@ public sealed class SalesService : ISalesService
                 GrossAmountPaisa = plan.GrossAmountPaisa,
                 LineDiscountPaisa = plan.LineDiscountPaisa,
                 NetAmountPaisa = plan.NetAmountPaisa,
+                InvoiceDiscountSharePaisa = plan.InvoiceDiscountSharePaisa,
+                NetRevenuePaisa = plan.NetRevenuePaisa,
                 TaxRateBasisPoints = plan.TaxRateBasisPoints,
                 TaxPaisa = plan.TaxPaisa,
                 LineTotalPaisa = plan.LineTotalPaisa,
@@ -1159,7 +1404,8 @@ public sealed class SalesService : ISalesService
             .Where(price => productIds.Contains(price.ProductId)
                             && price.PriceType == PriceType.Retail
                             && price.IsActive
-                            && price.EffectiveFromUtc <= now)
+                            && price.EffectiveFromUtc <= now
+                            && (price.EffectiveToUtc == null || price.EffectiveToUtc > now))
             .OrderByDescending(price => price.EffectiveFromUtc)
             .ToListAsync(cancellationToken);
         var priceByUnit = prices
@@ -1240,6 +1486,15 @@ public sealed class SalesService : ISalesService
     {
         var trimmed = value?.Trim();
         return string.IsNullOrEmpty(trimmed) ? null : trimmed;
+    }
+
+    private async Task EnforceDiscountLimitAsync(User user, SaleCalculation calculation, CancellationToken cancellationToken)
+    {
+        var discount = checked(calculation.LineDiscountTotalPaisa + calculation.InvoiceDiscountPaisa);
+        if (discount == 0 || await PostingPermissions.IsOwnerAsync(_db, user, cancellationToken)) return;
+        if ((Int128)discount * 100 > (Int128)calculation.SubtotalPaisa * user.MaximumDiscountPercent)
+            throw AppException.Validation("discount_limit_exceeded",
+                $"The cashier discount limit is {user.MaximumDiscountPercent}% of the pre-discount sale amount.");
     }
 
     private sealed record ResolvedSaleLine(

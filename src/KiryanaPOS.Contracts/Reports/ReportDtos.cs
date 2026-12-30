@@ -60,6 +60,18 @@ public sealed record TrialBalanceRowDto(
     long DebitBalancePaisa,
     long CreditBalancePaisa);
 
+public sealed record FinancialStatementRowDto(string Code, string Name, string AccountType, long BalancePaisa);
+
+public sealed record FinancialStatementsDto(
+    IReadOnlyList<FinancialStatementRowDto> IncomeStatement,
+    IReadOnlyList<FinancialStatementRowDto> BalanceSheet,
+    long TotalIncomePaisa,
+    long TotalExpensesPaisa,
+    long NetIncomePaisa,
+    long TotalAssetsPaisa,
+    long TotalLiabilitiesPaisa,
+    long TotalEquityPaisa);
+
 public sealed record PartyBalanceDto(
     string PartyType,
     string Name,
@@ -83,4 +95,5 @@ public sealed record ReportOverviewDto(
     IReadOnlyList<PaymentMethodSummaryDto> PaymentMethods,
     IReadOnlyList<TopProductDto> TopProducts,
     IReadOnlyList<TrialBalanceRowDto> TrialBalance,
-    IReadOnlyList<PartyBalanceDto> PartyBalances);
+    IReadOnlyList<PartyBalanceDto> PartyBalances,
+    FinancialStatementsDto? FinancialStatements = null);

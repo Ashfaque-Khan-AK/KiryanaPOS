@@ -1560,6 +1560,11 @@ namespace KiryanaPOS.Infrastructure.Persistence.Migrations
                     b.Property<long?>("LockoutEndUtc")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("MaximumDiscountPercent")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
                     b.Property<bool>("MustChangePassword")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
@@ -1619,7 +1624,42 @@ namespace KiryanaPOS.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("StoreId", "IsActive", "IsDeleted");
 
-                    b.ToTable("Users", (string)null);
+                    b.ToTable("Users", (string)null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Users_MaximumDiscountPercent", "\"MaximumDiscountPercent\" BETWEEN 0 AND 100");
+                        });
+                });
+
+            modelBuilder.Entity("KiryanaPOS.Domain.Core.UserPermissionOverride", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ChangedAtUtc")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("ChangedByUserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsGranted")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("PermissionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChangedByUserId");
+
+                    b.HasIndex("PermissionId");
+
+                    b.HasIndex("UserId", "PermissionId")
+                        .IsUnique();
+
+                    b.ToTable("UserPermissionOverrides", (string)null);
                 });
 
             modelBuilder.Entity("KiryanaPOS.Domain.Core.UserRole", b =>
@@ -4487,6 +4527,11 @@ namespace KiryanaPOS.Infrastructure.Persistence.Migrations
                     b.Property<long>("GrossAmountPaisa")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long>("InvoiceDiscountSharePaisa")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0L);
+
                     b.Property<long>("LineDiscountPaisa")
                         .HasColumnType("INTEGER");
 
@@ -4498,6 +4543,11 @@ namespace KiryanaPOS.Infrastructure.Persistence.Migrations
 
                     b.Property<long>("NetAmountPaisa")
                         .HasColumnType("INTEGER");
+
+                    b.Property<long>("NetRevenuePaisa")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0L);
 
                     b.Property<Guid?>("ProductBatchId")
                         .HasColumnType("TEXT");
@@ -4699,6 +4749,11 @@ namespace KiryanaPOS.Infrastructure.Persistence.Migrations
                     b.Property<long>("InventoryCostRestoredPaisa")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long>("InvoiceDiscountSharePaisa")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0L);
+
                     b.Property<long>("LineDiscountPaisa")
                         .HasColumnType("INTEGER");
 
@@ -4710,6 +4765,11 @@ namespace KiryanaPOS.Infrastructure.Persistence.Migrations
 
                     b.Property<long>("NetAmountPaisa")
                         .HasColumnType("INTEGER");
+
+                    b.Property<long>("NetRevenuePaisa")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0L);
 
                     b.Property<Guid?>("ProductBatchId")
                         .HasColumnType("TEXT");
@@ -5935,6 +5995,26 @@ namespace KiryanaPOS.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("UpdatedByUserId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("KiryanaPOS.Domain.Core.UserPermissionOverride", b =>
+                {
+                    b.HasOne("KiryanaPOS.Domain.Core.User", null)
+                        .WithMany()
+                        .HasForeignKey("ChangedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("KiryanaPOS.Domain.Core.Permission", null)
+                        .WithMany()
+                        .HasForeignKey("PermissionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("KiryanaPOS.Domain.Core.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("KiryanaPOS.Domain.Core.UserRole", b =>

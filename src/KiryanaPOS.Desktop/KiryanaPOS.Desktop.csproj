@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\KiryanaPOS.Contracts\KiryanaPOS.Contracts.csproj" />
+    <ProjectReference Include="..\KiryanaPOS.Domain\KiryanaPOS.Domain.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" />

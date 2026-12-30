@@ -202,11 +202,13 @@ public sealed class ReportService : IReportService
             day.CogsPaisa = checked(day.CogsPaisa - item.InventoryCostRestoredPaisa);
         }
 
+        // Posted expenses remain in period history after a later reversal. A reversal row in
+        // its own date range carries the opposite sign so both periods net correctly.
         var expenses = await _db.Expenses
-            .Where(expense => expense.StoreId == storeId && expense.Status == ExpenseStatus.Posted && expense.ExpenseDateUtc >= startUtc && expense.ExpenseDateUtc < endUtc)
-            .Select(expense => new { expense.AmountPaisa, expense.PaymentMethodId })
+            .Where(expense => expense.StoreId == storeId && expense.ExpenseDateUtc >= startUtc && expense.ExpenseDateUtc < endUtc)
+            .Select(expense => new { expense.AmountPaisa, expense.PaymentMethodId, IsReversal = expense.ReversalOfExpenseId != null })
             .ToListAsync(cancellationToken);
-        var totalExpenses = checked(expenses.Sum(expense => expense.AmountPaisa));
+        var totalExpenses = checked(expenses.Sum(expense => expense.IsReversal ? -expense.AmountPaisa : expense.AmountPaisa));
         var grossProfit = checked(netRevenue - totalCogs);
         var netProfit = checked(grossProfit - totalExpenses);
 
@@ -239,7 +241,7 @@ public sealed class ReportService : IReportService
         }
 
         var payments = await _db.Payments
-            .Where(payment => payment.StoreId == storeId && payment.Status == PaymentStatus.Posted && payment.PaidAtUtc >= startUtc && payment.PaidAtUtc < endUtc)
+            .Where(payment => payment.StoreId == storeId && payment.PaidAtUtc >= startUtc && payment.PaidAtUtc < endUtc)
             .Select(payment => new { payment.PaymentMethodId, payment.Direction, payment.AmountPaisa })
             .ToListAsync(cancellationToken);
         var methods = await _db.PaymentMethods
@@ -268,7 +270,9 @@ public sealed class ReportService : IReportService
         foreach (var expense in expenses)
         {
             var current = GetMethod(expense.PaymentMethodId);
-            paymentSummary[expense.PaymentMethodId] = (current.In, checked(current.Out + expense.AmountPaisa));
+            paymentSummary[expense.PaymentMethodId] = expense.IsReversal
+                ? (checked(current.In + expense.AmountPaisa), current.Out)
+                : (current.In, checked(current.Out + expense.AmountPaisa));
         }
 
         var methodRows = paymentSummary
@@ -289,7 +293,7 @@ public sealed class ReportService : IReportService
         var accountSums = await (
             from line in _db.JournalLines
             join entry in _db.JournalEntries on line.JournalEntryId equals entry.Id
-            where entry.StoreId == storeId && entry.Status == JournalEntryStatus.Posted && entry.PostingDate <= toDate
+            where entry.StoreId == storeId && entry.PostingDate <= toDate
             group line by line.AccountId
             into grouped
             select new { AccountId = grouped.Key, Debit = grouped.Sum(line => line.DebitPaisa), Credit = grouped.Sum(line => line.CreditPaisa) })
@@ -312,6 +316,58 @@ public sealed class ReportService : IReportService
             .Where(row => row.DebitBalancePaisa != 0 || row.CreditBalancePaisa != 0)
             .OrderBy(row => row.Code, StringComparer.Ordinal)
             .ToList();
+
+        var periodAccountSums = await (
+            from line in _db.JournalLines
+            join entry in _db.JournalEntries on line.JournalEntryId equals entry.Id
+            where entry.StoreId == storeId && entry.PostingDate >= fromDate && entry.PostingDate <= toDate
+            group line by line.AccountId
+            into grouped
+            select new { AccountId = grouped.Key, Debit = grouped.Sum(line => line.DebitPaisa), Credit = grouped.Sum(line => line.CreditPaisa) })
+            .ToListAsync(cancellationToken);
+        var periodAccountMap = periodAccountSums.ToDictionary(item => item.AccountId);
+        var incomeStatement = accounts.Values
+            .Where(account => account.AccountType is AccountType.Income or AccountType.Expense)
+            .Select(account =>
+            {
+                periodAccountMap.TryGetValue(account.Id, out var sums);
+                var balance = account.AccountType == AccountType.Income
+                    ? (sums?.Credit ?? 0) - (sums?.Debit ?? 0)
+                    : (sums?.Debit ?? 0) - (sums?.Credit ?? 0);
+                return new FinancialStatementRowDto(account.Code, account.Name, account.AccountType.ToString(), balance);
+            })
+            .Where(row => row.BalancePaisa != 0)
+            .OrderBy(row => row.AccountType, StringComparer.Ordinal)
+            .ThenBy(row => row.Code, StringComparer.Ordinal)
+            .ToList();
+        var totalIncome = incomeStatement.Where(row => row.AccountType == AccountType.Income.ToString()).Sum(row => row.BalancePaisa);
+        var totalStatementExpenses = incomeStatement.Where(row => row.AccountType == AccountType.Expense.ToString()).Sum(row => row.BalancePaisa);
+        var netIncome = checked(totalIncome - totalStatementExpenses);
+        var balanceSheet = accountSums
+            .Where(sum => accounts.TryGetValue(sum.AccountId, out var account)
+                && account.AccountType is AccountType.Asset or AccountType.Liability or AccountType.Equity)
+            .Select(sum =>
+            {
+                var account = accounts[sum.AccountId];
+                var amount = account.NormalBalance == NormalBalance.Debit
+                    ? sum.Debit - sum.Credit
+                    : sum.Credit - sum.Debit;
+                return new FinancialStatementRowDto(account.Code, account.Name, account.AccountType.ToString(), amount);
+            })
+            .Where(row => row.BalancePaisa != 0)
+            .OrderBy(row => row.AccountType, StringComparer.Ordinal)
+            .ThenBy(row => row.Code, StringComparer.Ordinal)
+            .ToList();
+        var balanceSheetEarnings = accountSums.Where(sum => accounts.TryGetValue(sum.AccountId, out var account)
+                && account.AccountType is AccountType.Income or AccountType.Expense)
+            .Sum(sum => sum.Credit - sum.Debit);
+        if (balanceSheetEarnings != 0)
+            balanceSheet.Add(new FinancialStatementRowDto("", "Current earnings", AccountType.Equity.ToString(), balanceSheetEarnings));
+        var totalAssets = balanceSheet.Where(row => row.AccountType == AccountType.Asset.ToString()).Sum(row => row.BalancePaisa);
+        var totalLiabilities = balanceSheet.Where(row => row.AccountType == AccountType.Liability.ToString()).Sum(row => row.BalancePaisa);
+        var totalEquity = balanceSheet.Where(row => row.AccountType == AccountType.Equity.ToString()).Sum(row => row.BalancePaisa);
+        var financialStatements = new FinancialStatementsDto(incomeStatement, balanceSheet, totalIncome,
+            totalStatementExpenses, netIncome, totalAssets, totalLiabilities, totalEquity);
 
         var customerBalances = await _db.Customers
             .Where(customer => customer.StoreId == storeId && !customer.IsDeleted && customer.BalancePaisa != 0)
@@ -355,7 +411,8 @@ public sealed class ReportService : IReportService
             methodRows,
             topProducts,
             trialBalance,
-            partyBalances);
+            partyBalances,
+            financialStatements);
     }
 
     private async Task<(long InventoryValue, IReadOnlyList<LowStockDto> LowStockItems, int LowStockCount)> GetInventoryPositionAsync(
@@ -423,7 +480,7 @@ public sealed class ReportService : IReportService
                 item.ProductId,
                 item.ProductNameSnapshot,
                 item.BaseQuantityMilli,
-                item.NetAmountPaisa))
+                item.NetRevenuePaisa))
             .ToListAsync(cancellationToken);
         var returnedRows = await (
             from saleReturn in _db.SaleReturns
@@ -436,7 +493,7 @@ public sealed class ReportService : IReportService
                 item.ProductId,
                 item.ProductNameSnapshot,
                 item.BaseQuantityMilli,
-                item.NetAmountPaisa))
+                item.NetRevenuePaisa))
             .ToListAsync(cancellationToken);
         var rows = soldRows.Concat(returnedRows).ToList();
         if (rows.Count == 0)

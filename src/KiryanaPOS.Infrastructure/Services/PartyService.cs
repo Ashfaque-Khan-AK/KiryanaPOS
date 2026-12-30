@@ -138,6 +138,12 @@ public sealed class PartyService : IPartyService
             item => item.Id == request.PartyId && item.StoreId == context.Store.Id && !item.IsDeleted && item.IsActive,
             cancellationToken) ?? throw AppException.NotFound("Customer was not found.");
         var method = await GetPaymentMethodAsync(context, request.PaymentMethodId, cancellationToken);
+        var reference = Clean(request.ReferenceNumber);
+        if (method.RequiresReference && reference is null)
+        {
+            throw AppException.Validation("reference_required", $"A reference is required for {method.Name}.");
+        }
+
         var cashSession = method.IsCashDrawer
             ? await PostingSupport.GetOpenCashSessionAsync(_db, context.Store.Id, context.Branch.Id, cancellationToken)
             : null;
@@ -161,7 +167,7 @@ public sealed class PartyService : IPartyService
             PaidAtUtc = now,
             CashSessionId = cashSession?.Id,
             CustomerId = customer.Id,
-            ReferenceNumber = Clean(request.ReferenceNumber),
+            ReferenceNumber = reference,
             Notes = Clean(request.Notes),
             Status = PaymentStatus.Posted,
             CreatedAtUtc = now,
@@ -355,6 +361,12 @@ public sealed class PartyService : IPartyService
             item => item.Id == request.PartyId && item.StoreId == context.Store.Id && !item.IsDeleted && item.IsActive,
             cancellationToken) ?? throw AppException.NotFound("Supplier was not found.");
         var method = await GetPaymentMethodAsync(context, request.PaymentMethodId, cancellationToken);
+        var reference = Clean(request.ReferenceNumber);
+        if (method.RequiresReference && reference is null)
+        {
+            throw AppException.Validation("reference_required", $"A reference is required for {method.Name}.");
+        }
+
         var cashSession = method.IsCashDrawer
             ? await PostingSupport.GetOpenCashSessionAsync(_db, context.Store.Id, context.Branch.Id, cancellationToken)
             : null;
@@ -383,7 +395,7 @@ public sealed class PartyService : IPartyService
             PaidAtUtc = now,
             CashSessionId = cashSession?.Id,
             SupplierId = supplier.Id,
-            ReferenceNumber = Clean(request.ReferenceNumber),
+            ReferenceNumber = reference,
             Notes = Clean(request.Notes),
             Status = PaymentStatus.Posted,
             CreatedAtUtc = now,
@@ -457,6 +469,268 @@ public sealed class PartyService : IPartyService
         await transaction.CommitAsync(cancellationToken);
 
         return new PartyPaymentResultDto(payment.Id, payment.DocumentNumber, payment.AmountPaisa, supplier.BalancePaisa, payment.PaidAtUtc);
+    }
+
+    public async Task<PartyPaymentReversalResultDto> ReversePaymentAsync(
+        Guid paymentId,
+        ReversePaymentRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var requestReference = Clean(request.ReferenceNumber);
+        var requestNotes = Clean(request.Notes);
+        if (requestReference is { Length: > 64 })
+        {
+            throw AppException.Validation("text_too_long", "Reference number may not exceed 64 characters.");
+        }
+
+        if (requestNotes is { Length: > 1000 })
+        {
+            throw AppException.Validation("text_too_long", "Notes may not exceed 1000 characters.");
+        }
+
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        await PostingPermissions.RequireAsync(_db, context.Operator, "payments.reverse", cancellationToken);
+
+        var original = await _db.Payments.FirstOrDefaultAsync(
+            item => item.Id == paymentId && item.StoreId == context.Store.Id,
+            cancellationToken) ?? throw AppException.NotFound("Payment was not found.");
+        if (original.ReversalOfPaymentId is not null
+            || original.Purpose is PaymentPurpose.CustomerRefund or PaymentPurpose.SupplierRefund or PaymentPurpose.SaleRefund)
+        {
+            throw AppException.Validation("reversal_not_reversible", "A reversal payment cannot itself be reversed.");
+        }
+
+        if (original.SaleId is not null || original.SaleReturnId is not null
+            || original.PurchaseId is not null || original.PurchaseReturnId is not null)
+        {
+            throw AppException.Validation("payment_not_standalone", "Document payments must be reversed by reversing their sale, purchase or return document.");
+        }
+
+        if (original.Purpose is not (PaymentPurpose.CustomerReceipt or PaymentPurpose.SupplierPayment))
+        {
+            throw AppException.Validation("payment_not_reversible", "Only standalone customer receipts and supplier payments can be reversed.");
+        }
+
+        if (original.Status != PaymentStatus.Posted)
+        {
+            throw AppException.Conflict("payment_not_reversible", "Only a posted payment can be reversed.");
+        }
+
+        if (await _db.Payments.AnyAsync(item => item.ReversalOfPaymentId == original.Id, cancellationToken))
+        {
+            throw AppException.Conflict("payment_already_reversed", "This payment has already been reversed.");
+        }
+
+        var method = await _db.PaymentMethods.FirstOrDefaultAsync(
+            item => item.Id == original.PaymentMethodId && item.StoreId == context.Store.Id,
+            cancellationToken) ?? throw AppException.Conflict("payment_method_missing", "The original payment method no longer exists.");
+
+        var originalJournal = await _db.JournalEntries.FirstOrDefaultAsync(
+            item => item.StoreId == context.Store.Id
+                    && item.SourceDocumentType == DocumentType.Payment
+                    && item.SourceDocumentId == original.Id
+                    && item.Status == JournalEntryStatus.Posted,
+            cancellationToken) ?? throw AppException.Conflict("payment_journal_missing", "The original payment journal entry was not found.");
+        var originalJournalLines = await _db.JournalLines
+            .Where(line => line.JournalEntryId == originalJournal.Id)
+            .OrderBy(line => line.LineNumber)
+            .ToListAsync(cancellationToken);
+
+        Customer? customer = null;
+        Supplier? supplier = null;
+        CustomerLedgerEntry? customerEntry = null;
+        SupplierLedgerEntry? supplierEntry = null;
+        if (original.Purpose == PaymentPurpose.CustomerReceipt)
+        {
+            if (original.CustomerId is null)
+            {
+                throw AppException.Conflict("customer_missing", "The payment is not linked to a customer.");
+            }
+
+            customer = await _db.Customers.FirstOrDefaultAsync(
+                item => item.Id == original.CustomerId && item.StoreId == context.Store.Id && !item.IsDeleted,
+                cancellationToken) ?? throw AppException.Conflict("customer_missing", "The original customer no longer exists.");
+            customerEntry = await _db.CustomerLedgerEntries.FirstOrDefaultAsync(
+                item => item.PaymentId == original.Id && item.EntryType == CustomerLedgerEntryType.PaymentReceived,
+                cancellationToken) ?? throw AppException.Conflict("payment_ledger_missing", "The original customer payment ledger entry was not found.");
+        }
+        else
+        {
+            if (original.SupplierId is null)
+            {
+                throw AppException.Conflict("supplier_missing", "The payment is not linked to a supplier.");
+            }
+
+            supplier = await _db.Suppliers.FirstOrDefaultAsync(
+                item => item.Id == original.SupplierId && item.StoreId == context.Store.Id && !item.IsDeleted,
+                cancellationToken) ?? throw AppException.Conflict("supplier_missing", "The original supplier no longer exists.");
+            supplierEntry = await _db.SupplierLedgerEntries.FirstOrDefaultAsync(
+                item => item.PaymentId == original.Id && item.EntryType == SupplierLedgerEntryType.PaymentMade,
+                cancellationToken) ?? throw AppException.Conflict("payment_ledger_missing", "The original supplier payment ledger entry was not found.");
+        }
+
+        CashTransaction? originalCash = null;
+        CashSession? cashSession = null;
+        if (method.IsCashDrawer)
+        {
+            originalCash = await _db.CashTransactions.FirstOrDefaultAsync(
+                item => item.PaymentId == original.Id && item.ReversalOfCashTransactionId == null,
+                cancellationToken) ?? throw AppException.Conflict("payment_cash_transaction_missing", "The original payment cash movement was not found.");
+            cashSession = await PostingSupport.GetOpenCashSessionAsync(_db, context.Store.Id, context.Branch.Id, cancellationToken);
+            if (original.Purpose == PaymentPurpose.CustomerReceipt)
+            {
+                await PostingSupport.EnsureCashAvailableAsync(_db, cashSession, original.AmountPaisa, cancellationToken);
+            }
+        }
+
+        var periodId = await PostingSupport.EnsureOpenPeriodAsync(_db, context.Store.Id, context.BusinessDate, cancellationToken);
+        var paymentNumber = await PostingSupport.ReserveNumberAsync(_db, _allocator, context, DocumentType.Payment, cancellationToken);
+        var journalNumber = await PostingSupport.ReserveNumberAsync(_db, _allocator, context, DocumentType.JournalEntry, cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        var isCustomerReceipt = original.Purpose == PaymentPurpose.CustomerReceipt;
+        var notes = requestNotes ?? $"Reversal of {original.DocumentNumber}";
+        if (notes.Length > 1000)
+        {
+            notes = notes[..1000];
+        }
+
+        var reversalPayment = new Payment
+        {
+            StoreId = context.Store.Id,
+            BranchId = context.Branch.Id,
+            DocumentNumber = paymentNumber,
+            Purpose = isCustomerReceipt ? PaymentPurpose.CustomerRefund : PaymentPurpose.SupplierRefund,
+            Direction = isCustomerReceipt ? PaymentDirection.MoneyOut : PaymentDirection.MoneyIn,
+            PaymentMethodId = method.Id,
+            AmountPaisa = original.AmountPaisa,
+            PaidAtUtc = now,
+            CashSessionId = cashSession?.Id,
+            CustomerId = original.CustomerId,
+            SupplierId = original.SupplierId,
+            ReferenceNumber = requestReference ?? original.ReferenceNumber,
+            Notes = notes,
+            Status = PaymentStatus.Posted,
+            ReversalOfPaymentId = original.Id,
+            CreatedAtUtc = now,
+            CreatedByUserId = context.Operator.Id,
+            RowVersion = 1
+        };
+        _db.Payments.Add(reversalPayment);
+
+        original.Status = PaymentStatus.Reversed;
+        originalJournal.Status = JournalEntryStatus.Reversed;
+
+        var reversalJournal = PostingSupport.AddJournal(
+            _db,
+            context,
+            periodId,
+            journalNumber,
+            DocumentType.Payment,
+            reversalPayment.Id,
+            paymentNumber,
+            $"Payment reversal {paymentNumber} for {original.DocumentNumber}",
+            PostingSupport.ReverseJournalLines(originalJournalLines, "Payment reversal"),
+            originalJournal.Id) ?? throw new InvalidOperationException("A posted payment reversal must create a journal entry.");
+
+        long newBalance;
+        if (isCustomerReceipt)
+        {
+            newBalance = checked(customer!.BalancePaisa + original.AmountPaisa);
+            _db.CustomerLedgerEntries.Add(new CustomerLedgerEntry
+            {
+                StoreId = context.Store.Id,
+                BranchId = context.Branch.Id,
+                CustomerId = customer.Id,
+                EntryDateUtc = now,
+                EntryType = CustomerLedgerEntryType.Reversal,
+                DebitPaisa = original.AmountPaisa,
+                CreditPaisa = 0,
+                BalanceAfterPaisa = newBalance,
+                DocumentType = DocumentType.Payment,
+                DocumentId = reversalPayment.Id,
+                DocumentNumber = paymentNumber,
+                PaymentId = reversalPayment.Id,
+                JournalEntryId = reversalJournal!.Id,
+                ReversalOfEntryId = customerEntry!.Id,
+                Notes = notes,
+                CreatedAtUtc = now,
+                CreatedByUserId = context.Operator.Id
+            });
+            customer.BalancePaisa = newBalance;
+            customer.UpdatedAtUtc = now;
+            customer.UpdatedByUserId = context.Operator.Id;
+        }
+        else
+        {
+            newBalance = checked(supplier!.BalancePaisa + original.AmountPaisa);
+            _db.SupplierLedgerEntries.Add(new SupplierLedgerEntry
+            {
+                StoreId = context.Store.Id,
+                BranchId = context.Branch.Id,
+                SupplierId = supplier.Id,
+                EntryDateUtc = now,
+                EntryType = SupplierLedgerEntryType.Reversal,
+                DebitPaisa = 0,
+                CreditPaisa = original.AmountPaisa,
+                BalanceAfterPaisa = newBalance,
+                DocumentType = DocumentType.Payment,
+                DocumentId = reversalPayment.Id,
+                DocumentNumber = paymentNumber,
+                PaymentId = reversalPayment.Id,
+                JournalEntryId = reversalJournal!.Id,
+                ReversalOfEntryId = supplierEntry!.Id,
+                Notes = notes,
+                CreatedAtUtc = now,
+                CreatedByUserId = context.Operator.Id
+            });
+            supplier.BalancePaisa = newBalance;
+            supplier.UpdatedAtUtc = now;
+            supplier.UpdatedByUserId = context.Operator.Id;
+        }
+
+        if (method.IsCashDrawer && cashSession is not null && originalCash is not null)
+        {
+            _db.CashTransactions.Add(new CashTransaction
+            {
+                StoreId = context.Store.Id,
+                BranchId = context.Branch.Id,
+                CashRegisterId = cashSession.CashRegisterId,
+                CashSessionId = cashSession.Id,
+                TransactionType = isCustomerReceipt ? CashTransactionType.CustomerRefund : CashTransactionType.SupplierRefund,
+                Direction = originalCash.Direction == CashFlowDirection.In ? CashFlowDirection.Out : CashFlowDirection.In,
+                AmountPaisa = original.AmountPaisa,
+                OccurredAtUtc = now,
+                SourceDocumentType = DocumentType.Payment,
+                SourceDocumentId = reversalPayment.Id,
+                SourceDocumentNumber = paymentNumber,
+                PaymentId = reversalPayment.Id,
+                Description = notes,
+                ReversalOfCashTransactionId = originalCash.Id,
+                CreatedAtUtc = now,
+                CreatedByUserId = context.Operator.Id
+            });
+        }
+
+        PostingSupport.AddAudit(
+            _db,
+            context,
+            "payment.reverse",
+            nameof(Payment),
+            reversalPayment.Id,
+            $"{paymentNumber} reverses {original.DocumentNumber}: {original.AmountPaisa} paisa");
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        return new PartyPaymentReversalResultDto(
+            reversalPayment.Id,
+            paymentNumber,
+            original.Id,
+            original.DocumentNumber,
+            original.AmountPaisa,
+            newBalance,
+            now);
     }
 
     private async Task<PaymentMethod> GetPaymentMethodAsync(PostingContext context, Guid methodId, CancellationToken cancellationToken)

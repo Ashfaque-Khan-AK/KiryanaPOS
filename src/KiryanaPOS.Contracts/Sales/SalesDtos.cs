@@ -18,7 +18,20 @@ public sealed record CreateSaleRequest(
     IReadOnlyList<SaleLineRequest> Items,
     long InvoiceDiscountPaisa,
     IReadOnlyList<TenderRequest> Payments,
-    string? Notes);
+    string? Notes,
+    Guid? HeldSaleId = null);
+
+public sealed record CreateHeldSaleRequest(Guid? CustomerId, IReadOnlyList<SaleLineRequest> Items,
+    long InvoiceDiscountPaisa, string? Notes);
+
+public sealed record HeldSaleListItemDto(Guid Id, string HoldNumber, DateTimeOffset HeldAtUtc, Guid? CustomerId,
+    string? CustomerName, long GrandTotalPaisa, string Status, int ItemCount);
+
+public sealed record HeldSaleLineDto(Guid ProductId, Guid ProductUnitId, string ProductName, string UnitName,
+    long QuantityMilli, long UnitPricePaisa, long LineDiscountPaisa, long TaxPaisa, long LineTotalPaisa);
+
+public sealed record HeldSaleDetailDto(Guid Id, string HoldNumber, Guid? CustomerId, string? Notes, long InvoiceDiscountPaisa,
+    long GrandTotalPaisa, string Status, DateTimeOffset HeldAtUtc, IReadOnlyList<HeldSaleLineDto> Items);
 
 public sealed record SaleListItemDto(
     Guid Id,
@@ -94,6 +107,8 @@ public sealed record CreateSaleReturnRequest(
     Guid? RefundMethodId,
     string? RefundReferenceNumber,
     string? Notes);
+
+public sealed record ReverseSaleRequest(string? Reason, Guid? RefundMethodId, string? RefundReferenceNumber, string? Notes);
 
 public sealed record SaleReturnResultDto(
     Guid Id,

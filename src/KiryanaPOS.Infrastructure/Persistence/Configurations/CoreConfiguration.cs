@@ -109,7 +109,7 @@ internal static class CoreConfiguration
 
         b.Entity<User>(e =>
         {
-            e.ToTable("Users");
+            e.ToTable("Users", table => table.HasCheckConstraint("CK_Users_MaximumDiscountPercent", "\"MaximumDiscountPercent\" BETWEEN 0 AND 100"));
             e.HasKey(x => x.Id);
             e.Text(x => x.UserName, 64);
             e.Text(x => x.NormalizedUserName, 64);
@@ -123,6 +123,7 @@ internal static class CoreConfiguration
             e.Property(x => x.IsLocked).HasDefaultValue(false);
             e.Property(x => x.FailedAccessCount).HasDefaultValue(0);
             e.Property(x => x.MustChangePassword).HasDefaultValue(false);
+            e.Property(x => x.MaximumDiscountPercent).HasDefaultValue(0);
             e.Property(x => x.IsDeleted).HasDefaultValue(false);
             e.HasIndex(x => new { x.StoreId, x.NormalizedUserName }).IsUnique();
             e.HasIndex(x => x.HomeBranchId);
@@ -180,6 +181,18 @@ internal static class CoreConfiguration
             e.HasFk(typeof(Role), x => x.RoleId);
             e.HasFk(typeof(Permission), x => x.PermissionId);
             e.HasFk(typeof(User), x => x.GrantedByUserId);
+        });
+
+        b.Entity<UserPermissionOverride>(e =>
+        {
+            e.ToTable("UserPermissionOverrides");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.UserId, x.PermissionId }).IsUnique();
+            e.HasIndex(x => x.PermissionId);
+            e.HasIndex(x => x.ChangedByUserId);
+            e.HasFk(typeof(User), x => x.UserId);
+            e.HasFk(typeof(Permission), x => x.PermissionId);
+            e.HasFk(typeof(User), x => x.ChangedByUserId);
         });
 
         b.Entity<UserSession>(e =>

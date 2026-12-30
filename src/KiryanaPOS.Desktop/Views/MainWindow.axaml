@@ -12,7 +12,8 @@
         FlowDirection="{Binding FlowDirection}"
         WindowStartupLocation="CenterScreen"
         WindowState="Maximized">
-  <Grid ColumnDefinitions="240,*">
+  <Grid>
+  <Grid ColumnDefinitions="240,*" IsVisible="{Binding IsAuthenticated}">
     <Border Grid.Column="0"
             Background="{DynamicResource SurfaceBrush}"
             BorderBrush="{DynamicResource BorderBrush}"
@@ -80,6 +81,9 @@
           </StackPanel>
 
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <TextBlock Text="{Binding SignedInName}" Classes="muted" VerticalAlignment="Center" />
+            <Button Classes="secondary" Content="{Binding ChangePasswordLabel}" Command="{Binding ShowPasswordChangeCommand}" />
+            <Button Classes="secondary" Content="{Binding SignOutLabel}" Command="{Binding SignOutCommand}" />
             <TextBlock Text="{Binding LanguageLabel}" Classes="muted" VerticalAlignment="Center" />
             <ComboBox ItemsSource="{Binding Languages}"
                       SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}"
@@ -110,5 +114,42 @@
                         HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
       </Grid>
     </Grid>
+  </Grid>
+  <Border IsVisible="{Binding IsAuthenticationScreenVisible}"
+          HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+    <Border Classes="card" MaxWidth="460" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="32">
+      <StackPanel Spacing="14">
+        <TextBlock Text="KiryanaPOS" FontSize="26" FontWeight="Bold" />
+        <TextBlock Text="{Binding AuthTitle}" FontSize="18" FontWeight="SemiBold" />
+        <TextBlock Text="{Binding AuthUserNameLabel}" Classes="muted" />
+        <TextBox Text="{Binding AuthUserName}" />
+        <TextBlock Text="{Binding AuthFullNameLabel}" Classes="muted" IsVisible="{Binding IsSetupRequired}" />
+        <TextBox Text="{Binding AuthFullName}" IsVisible="{Binding IsSetupRequired}" />
+        <TextBlock Text="{Binding AuthPasswordLabel}" Classes="muted" />
+        <TextBox Text="{Binding AuthPassword}" PasswordChar="●" />
+        <TextBlock Text="{Binding AuthError}" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
+        <TextBlock Text="{Binding ConnectionError}" IsVisible="{Binding HasConnectionError}" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
+        <Button Content="{Binding AuthActionLabel}" Command="{Binding AuthenticateCommand}" />
+        <TextBlock Text="{Binding AuthFirstRunNote}" Classes="muted" TextWrapping="Wrap" />
+      </StackPanel>
+    </Border>
+  </Border>
+  <Border IsVisible="{Binding IsPasswordChangeVisible}"
+          Background="#80000000" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+    <Border Classes="card" MaxWidth="460" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="32">
+      <StackPanel Spacing="12">
+        <TextBlock Text="{Binding ChangePasswordLabel}" FontSize="20" FontWeight="Bold" />
+        <TextBlock Text="{Binding CurrentPasswordLabel}" Classes="muted" />
+        <TextBox Text="{Binding CurrentPassword}" PasswordChar="●" />
+        <TextBlock Text="{Binding NewPasswordLabel}" Classes="muted" />
+        <TextBox Text="{Binding NewPassword}" PasswordChar="●" />
+        <TextBlock Text="{Binding PasswordChangeError}" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+          <Button Classes="secondary" Content="{Binding CancelLabel}" Command="{Binding CancelPasswordChangeCommand}" />
+          <Button Classes="primary" Content="{Binding ChangePasswordLabel}" Command="{Binding ChangePasswordCommand}" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
+  </Border>
   </Grid>
 </Window>

@@ -43,7 +43,9 @@ public sealed record PurchaseDetailItemDto(
     long NetCostPaisa,
     long TaxPaisa,
     long LineTotalPaisa,
-    long BaseUnitCostMicroPaisa);
+    long BaseUnitCostMicroPaisa,
+    long ReturnedQuantityMilli = 0,
+    long ReturnableQuantityMilli = 0);
 
 public sealed record PurchaseDetailDto(
     Guid Id,
@@ -64,3 +66,26 @@ public sealed record PurchaseDetailDto(
     string? Notes,
     IReadOnlyList<PurchaseDetailItemDto> Items,
     IReadOnlyList<PaymentDetailDto> Payments);
+
+public sealed record PurchaseReturnLineRequest(Guid PurchaseItemId, long QuantityMilli);
+public sealed record CreatePurchaseReturnRequest(Guid PurchaseId, IReadOnlyList<PurchaseReturnLineRequest> Items,
+    string? Reason, string? Notes, Guid? RefundMethodId = null, long? RefundAmountPaisa = null,
+    string? RefundReferenceNumber = null);
+public sealed record PurchaseReturnResultDto(Guid Id, string DocumentNumber, string OriginalPurchaseNumber,
+    long GrandTotalPaisa, long CreditPaisa, long InventoryValueRemovedPaisa, long PurchasePriceVariancePaisa,
+    string SupplierName, DateTimeOffset ReturnDateUtc, long RefundReceivedPaisa = 0);
+
+public sealed record ReversePurchaseReturnRequest(string? Reason = null, string? Notes = null);
+
+public sealed record PurchaseReturnListItemDto(
+    Guid Id,
+    string DocumentNumber,
+    Guid OriginalPurchaseId,
+    string OriginalPurchaseNumber,
+    string SupplierName,
+    DateTimeOffset ReturnDateUtc,
+    long GrandTotalPaisa,
+    long RefundReceivedPaisa,
+    long CreditPaisa,
+    string Status,
+    bool IsReversal);

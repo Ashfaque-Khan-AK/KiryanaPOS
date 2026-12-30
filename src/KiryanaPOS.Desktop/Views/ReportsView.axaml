@@ -29,10 +29,14 @@
             </StackPanel>
             <StackPanel Grid.Column="2" Spacing="4" VerticalAlignment="Bottom">
               <loc:LocalizedText Key="Reports.DateHint" Classes="muted" />
-              <Button Classes="primary" Command="{Binding RunReportCommand}" IsEnabled="{Binding IsNotBusy}"
-                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center">
-                <loc:LocalizedText Key="Reports.Run" />
-              </Button>
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Classes="primary" Command="{Binding RunReportCommand}" IsEnabled="{Binding IsNotBusy}">
+                  <loc:LocalizedText Key="Reports.Run" />
+                </Button>
+                <Button Classes="secondary" Command="{Binding ExportCsvCommand}" IsEnabled="{Binding HasReport}">
+                  <loc:LocalizedText Key="Reports.ExportCsv" />
+                </Button>
+              </StackPanel>
             </StackPanel>
           </Grid>
         </Border>
@@ -236,6 +240,57 @@
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
+              </StackPanel>
+            </Border>
+          </Grid>
+
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+            <Border Grid.Column="0" Classes="card">
+              <StackPanel Spacing="8">
+                <loc:LocalizedText Key="Reports.IncomeStatement" Classes="sectionTitle" />
+                <ItemsControl ItemsSource="{Binding IncomeStatement}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:FinancialStatementRow">
+                      <Grid ColumnDefinitions="0.8*,1.6*,Auto" ColumnSpacing="8" Margin="4,4">
+                        <TextBlock Grid.Column="0" Text="{Binding Code}" Classes="muted" />
+                        <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="2" Text="{Binding BalanceText}" FontWeight="SemiBold" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Grid ColumnDefinitions="*,Auto" Margin="4,6,4,0">
+                  <loc:LocalizedText Key="Reports.NetIncome" FontWeight="Bold" />
+                  <TextBlock Grid.Column="1" Text="{Binding StatementNetIncome}" FontWeight="Bold" />
+                </Grid>
+              </StackPanel>
+            </Border>
+            <Border Grid.Column="1" Classes="card">
+              <StackPanel Spacing="8">
+                <loc:LocalizedText Key="Reports.BalanceSheet" Classes="sectionTitle" />
+                <ItemsControl ItemsSource="{Binding BalanceSheet}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:FinancialStatementRow">
+                      <Grid ColumnDefinitions="0.8*,1.6*,Auto" ColumnSpacing="8" Margin="4,4">
+                        <TextBlock Grid.Column="0" Text="{Binding Code}" Classes="muted" />
+                        <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="2" Text="{Binding BalanceText}" FontWeight="SemiBold" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Grid ColumnDefinitions="*,Auto" Margin="4,6,4,0">
+                  <loc:LocalizedText Key="Reports.Assets" />
+                  <TextBlock Grid.Column="1" Text="{Binding StatementAssets}" FontWeight="Bold" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" Margin="4,0">
+                  <loc:LocalizedText Key="Reports.Liabilities" />
+                  <TextBlock Grid.Column="1" Text="{Binding StatementLiabilities}" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" Margin="4,0">
+                  <loc:LocalizedText Key="Reports.Equity" />
+                  <TextBlock Grid.Column="1" Text="{Binding StatementEquity}" />
+                </Grid>
               </StackPanel>
             </Border>
           </Grid>

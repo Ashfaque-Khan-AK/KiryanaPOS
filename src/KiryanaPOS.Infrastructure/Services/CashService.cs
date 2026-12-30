@@ -27,6 +27,13 @@ public sealed class CashService : ICashService
             .OrderByDescending(session => session.OpenedAtUtc)
             .FirstOrDefaultAsync(cancellationToken);
 
+        var canViewAllCash = _db.CurrentUserId is not null
+            && await PostingPermissions.HasAsync(_db, context.Operator, "cash.view.all", cancellationToken);
+        var canViewExpenses = _db.CurrentUserId is null
+            || await PostingPermissions.HasAsync(_db, context.Operator, "expenses.view", cancellationToken);
+        var canViewOpenSession = _db.CurrentUserId is null || canViewAllCash
+            || openSession?.OpenedByUserId == context.Operator.Id;
+
         var registerName = openSession is not null
             ? await _db.CashRegisters.Where(register => register.Id == openSession.CashRegisterId).Select(register => register.Name).FirstOrDefaultAsync(cancellationToken)
             : null;
@@ -36,7 +43,7 @@ public sealed class CashService : ICashService
             .Select(register => register.Name)
             .FirstOrDefaultAsync(cancellationToken) ?? string.Empty;
 
-        long expectedCash = openSession is not null
+        long expectedCash = openSession is not null && canViewOpenSession
             ? await PostingSupport.ExpectedCashAsync(_db, openSession, cancellationToken)
             : 0;
 
@@ -44,7 +51,7 @@ public sealed class CashService : ICashService
         transactionsQuery = openSession is not null
             ? transactionsQuery.Where(item => item.CashSessionId == openSession.Id)
             : transactionsQuery;
-        var transactions = await transactionsQuery
+        var transactions = canViewOpenSession ? await transactionsQuery
             .OrderByDescending(item => item.OccurredAtUtc)
             .ThenByDescending(item => item.Id)
             .Take(100)
@@ -56,7 +63,7 @@ public sealed class CashService : ICashService
                 item.AmountPaisa,
                 item.Description,
                 item.SourceDocumentNumber))
-            .ToListAsync(cancellationToken);
+            .ToListAsync(cancellationToken) : [];
 
         var categories = await _db.ExpenseCategories
             .Where(category => category.StoreId == context.Store.Id && !category.IsDeleted && category.IsActive)
@@ -64,12 +71,12 @@ public sealed class CashService : ICashService
             .Select(category => new ExpenseCategoryDto(category.Id, category.Code, category.Name))
             .ToListAsync(cancellationToken);
 
-        var expenses = await _db.Expenses
-            .Where(expense => expense.StoreId == context.Store.Id && expense.Status == ExpenseStatus.Posted)
+        var expenses = canViewExpenses ? await _db.Expenses
+            .Where(expense => expense.StoreId == context.Store.Id)
             .OrderByDescending(expense => expense.ExpenseDateUtc)
             .ThenByDescending(expense => expense.Id)
             .Take(100)
-            .ToListAsync(cancellationToken);
+            .ToListAsync(cancellationToken) : [];
         var expenseCategoryNames = await _db.ExpenseCategories
             .Where(category => category.StoreId == context.Store.Id)
             .ToDictionaryAsync(category => category.Id, category => category.Name, cancellationToken);
@@ -86,14 +93,15 @@ public sealed class CashService : ICashService
             expense.Description,
             expense.PayeeName,
             expense.AmountPaisa,
-            expense.Status.ToString())).ToList();
+            expense.Status.ToString(),
+            expense.ReversalOfExpenseId)).ToList();
 
         return new CashStatusDto(
             openSession is not null,
-            openSession?.Id,
-            openSession?.DocumentNumber,
-            openSession?.OpenedAtUtc,
-            openSession?.OpeningFloatPaisa ?? 0,
+            canViewOpenSession ? openSession?.Id : null,
+            canViewOpenSession ? openSession?.DocumentNumber : null,
+            canViewOpenSession ? openSession?.OpenedAtUtc : null,
+            canViewOpenSession ? openSession?.OpeningFloatPaisa ?? 0 : 0,
             expectedCash,
             registerName,
             transactions,
@@ -145,6 +153,10 @@ public sealed class CashService : ICashService
 
         if (request.OpeningFloatPaisa > 0)
         {
+            var openingPeriodId = await PostingSupport.EnsureOpenPeriodAsync(_db, context.Store.Id, context.BusinessDate, cancellationToken);
+            var openingJournalNumber = await PostingSupport.ReserveNumberAsync(_db, _allocator, context, DocumentType.JournalEntry, cancellationToken);
+            var openingAccounts = await PostingSupport.GetAccountIdsAsync(_db, context.Store.Id, cancellationToken);
+
             _db.CashTransactions.Add(new CashTransaction
             {
                 StoreId = context.Store.Id,
@@ -159,6 +171,28 @@ public sealed class CashService : ICashService
                 CreatedAtUtc = now,
                 CreatedByUserId = context.Operator.Id
             });
+
+            PostingSupport.AddJournal(
+                _db,
+                context,
+                openingPeriodId,
+                openingJournalNumber,
+                DocumentType.CashSession,
+                session.Id,
+                sessionNumber,
+                $"Opening float {sessionNumber}",
+                [
+                    new JournalDraftLine(
+                        PostingSupport.RequireAccount(openingAccounts, AccountCodes.CashInDrawer),
+                        request.OpeningFloatPaisa,
+                        0,
+                        Description: "Cash opening float"),
+                    new JournalDraftLine(
+                        PostingSupport.RequireAccount(openingAccounts, AccountCodes.OwnerEquity),
+                        0,
+                        request.OpeningFloatPaisa,
+                        Description: "Owner cash contribution")
+                ]);
         }
 
         PostingSupport.AddAudit(_db, context, "cash_session.open", nameof(CashSession), session.Id, $"{sessionNumber}: float {request.OpeningFloatPaisa} paisa");
@@ -181,6 +215,9 @@ public sealed class CashService : ICashService
             .Where(item => item.BranchId == context.Branch.Id && item.Status == CashSessionStatus.Open)
             .OrderByDescending(item => item.OpenedAtUtc)
             .FirstOrDefaultAsync(cancellationToken) ?? throw AppException.Validation("cash_session_not_open", "No open cash drawer session exists.");
+        if (_db.CurrentUserId is not null && session.OpenedByUserId != context.Operator.Id
+            && !await PostingPermissions.IsOwnerAsync(_db, context.Operator, cancellationToken))
+            throw new AppException("permission_denied", "Only the session owner or an Owner can close this cash session.", 403);
 
         var expected = await PostingSupport.ExpectedCashAsync(_db, session, cancellationToken);
         if (expected < 0)
@@ -366,7 +403,156 @@ public sealed class CashService : ICashService
             description,
             expense.PayeeName,
             expense.AmountPaisa,
-            expense.Status.ToString());
+            expense.Status.ToString(),
+            expense.ReversalOfExpenseId);
+    }
+
+    public async Task<ExpenseDto> ReverseExpenseAsync(Guid id, ReverseExpenseRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var reason = Clean(request.Reason);
+        if (reason is { Length: > 500 })
+        {
+            throw AppException.Validation("text_too_long", "Reversal reason is too long.");
+        }
+
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        await PostingPermissions.RequireAsync(_db, context.Operator, "expenses.reverse", cancellationToken);
+
+        var original = await _db.Expenses.FirstOrDefaultAsync(
+            item => item.Id == id && item.StoreId == context.Store.Id,
+            cancellationToken) ?? throw AppException.NotFound("Expense was not found.");
+        if (original.ReversalOfExpenseId is not null)
+        {
+            throw AppException.Validation("reversal_not_reversible", "A reversal document cannot itself be reversed.");
+        }
+
+        if (original.Status != ExpenseStatus.Posted)
+        {
+            throw AppException.Conflict("expense_not_reversible", "Only a posted expense can be reversed.");
+        }
+
+        if (await _db.Expenses.AnyAsync(item => item.ReversalOfExpenseId == original.Id, cancellationToken))
+        {
+            throw AppException.Conflict("expense_already_reversed", "This expense has already been reversed.");
+        }
+
+        var category = await _db.ExpenseCategories.FirstOrDefaultAsync(
+            item => item.Id == original.ExpenseCategoryId && item.StoreId == context.Store.Id,
+            cancellationToken) ?? throw AppException.Conflict("expense_category_missing", "The original expense category no longer exists.");
+        var method = await _db.PaymentMethods.FirstOrDefaultAsync(
+            item => item.Id == original.PaymentMethodId && item.StoreId == context.Store.Id,
+            cancellationToken) ?? throw AppException.Conflict("payment_method_missing", "The original payment method no longer exists.");
+
+        var originalJournal = await _db.JournalEntries.FirstOrDefaultAsync(
+            item => item.StoreId == context.Store.Id
+                    && item.SourceDocumentType == DocumentType.Expense
+                    && item.SourceDocumentId == original.Id
+                    && item.Status == JournalEntryStatus.Posted,
+            cancellationToken) ?? throw AppException.Conflict("expense_journal_missing", "The original expense journal entry was not found.");
+        var originalJournalLines = await _db.JournalLines
+            .Where(line => line.JournalEntryId == originalJournal.Id)
+            .OrderBy(line => line.LineNumber)
+            .ToListAsync(cancellationToken);
+
+        CashTransaction? originalCash = null;
+        CashSession? cashSession = null;
+        if (method.IsCashDrawer)
+        {
+            originalCash = await _db.CashTransactions.FirstOrDefaultAsync(
+                item => item.ExpenseId == original.Id && item.ReversalOfCashTransactionId == null,
+                cancellationToken) ?? throw AppException.Conflict("expense_cash_transaction_missing", "The original expense cash movement was not found.");
+            cashSession = await PostingSupport.GetOpenCashSessionAsync(_db, context.Store.Id, context.Branch.Id, cancellationToken);
+        }
+
+        var periodId = await PostingSupport.EnsureOpenPeriodAsync(_db, context.Store.Id, context.BusinessDate, cancellationToken);
+        var expenseNumber = await PostingSupport.ReserveNumberAsync(_db, _allocator, context, DocumentType.Expense, cancellationToken);
+        var journalNumber = await PostingSupport.ReserveNumberAsync(_db, _allocator, context, DocumentType.JournalEntry, cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        var description = reason is null
+            ? $"Reversal of {original.DocumentNumber}"
+            : $"Reversal of {original.DocumentNumber}: {reason}";
+        if (description.Length > 500)
+        {
+            description = description[..500];
+        }
+
+        var reversal = new Expense
+        {
+            StoreId = context.Store.Id,
+            BranchId = context.Branch.Id,
+            DocumentNumber = expenseNumber,
+            ExpenseCategoryId = original.ExpenseCategoryId,
+            PaymentMethodId = original.PaymentMethodId,
+            CashSessionId = cashSession?.Id,
+            ExpenseDateUtc = now,
+            PayeeName = original.PayeeName,
+            ReferenceNumber = original.ReferenceNumber,
+            Description = description,
+            AmountPaisa = original.AmountPaisa,
+            Status = ExpenseStatus.Posted,
+            ReversalOfExpenseId = original.Id,
+            CreatedAtUtc = now,
+            CreatedByUserId = context.Operator.Id,
+            RowVersion = 1
+        };
+        _db.Expenses.Add(reversal);
+
+        original.Status = ExpenseStatus.Reversed;
+        originalJournal.Status = JournalEntryStatus.Reversed;
+
+        var reversalJournal = PostingSupport.AddJournal(
+            _db,
+            context,
+            periodId,
+            journalNumber,
+            DocumentType.Expense,
+            reversal.Id,
+            expenseNumber,
+            $"Expense reversal {expenseNumber} for {original.DocumentNumber}",
+            PostingSupport.ReverseJournalLines(originalJournalLines, "Expense reversal"),
+            originalJournal.Id);
+
+        if (method.IsCashDrawer && cashSession is not null && originalCash is not null)
+        {
+            _db.CashTransactions.Add(new CashTransaction
+            {
+                StoreId = context.Store.Id,
+                BranchId = context.Branch.Id,
+                CashRegisterId = cashSession.CashRegisterId,
+                CashSessionId = cashSession.Id,
+                TransactionType = CashTransactionType.ExpenseReversal,
+                Direction = originalCash.Direction == CashFlowDirection.Out ? CashFlowDirection.In : CashFlowDirection.Out,
+                AmountPaisa = original.AmountPaisa,
+                OccurredAtUtc = now,
+                SourceDocumentType = DocumentType.Expense,
+                SourceDocumentId = reversal.Id,
+                SourceDocumentNumber = expenseNumber,
+                ExpenseId = reversal.Id,
+                Description = description,
+                ReversalOfCashTransactionId = originalCash.Id,
+                CreatedAtUtc = now,
+                CreatedByUserId = context.Operator.Id
+            });
+        }
+
+        PostingSupport.AddAudit(_db, context, "expense.reverse", nameof(Expense), reversal.Id, $"{expenseNumber} reverses {original.DocumentNumber}: {original.AmountPaisa} paisa");
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        _ = reversalJournal;
+        return new ExpenseDto(
+            reversal.Id,
+            expenseNumber,
+            reversal.ExpenseDateUtc,
+            category.Name,
+            method.Name,
+            description,
+            reversal.PayeeName,
+            reversal.AmountPaisa,
+            reversal.Status.ToString(),
+            reversal.ReversalOfExpenseId);
     }
 
     private static string? Clean(string? value)

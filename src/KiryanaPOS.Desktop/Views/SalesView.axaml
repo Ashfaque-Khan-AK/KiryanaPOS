@@ -96,6 +96,12 @@
                   <Grid ColumnDefinitions="*,Auto">
                     <loc:LocalizedText Key="Sales.Detail" Classes="sectionTitle" />
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                      <Button Classes="secondary" Command="{Binding PrintReceiptCommand}" IsVisible="{Binding HasSaleDetail}">
+                        <loc:LocalizedText Key="Sales.PrintReceipt" />
+                      </Button>
+                      <Button Classes="secondary" Command="{Binding ReverseSaleCommand}" IsVisible="{Binding CanReverse}">
+                        <loc:LocalizedText Key="Sales.Reverse" />
+                      </Button>
                       <TextBlock Text="{Binding DetailDocument}" FontWeight="Bold"
                                  Foreground="{DynamicResource BrandDarkBrush}" VerticalAlignment="Center" />
                       <Border Classes="soft" Padding="8,2">
@@ -248,6 +254,8 @@
                         </ItemsControl.ItemTemplate>
                       </ItemsControl>
 
+                      <loc:LocalizedText Key="Sales.RefundLimitHint" Classes="muted" TextWrapping="Wrap"
+                                         IsVisible="{Binding IsCustomerSale}" />
                       <Grid ColumnDefinitions="*,*" ColumnSpacing="10" RowDefinitions="Auto,Auto" RowSpacing="8">
                         <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4">
                           <loc:LocalizedText Key="Sales.RefundMethod" Classes="label" />

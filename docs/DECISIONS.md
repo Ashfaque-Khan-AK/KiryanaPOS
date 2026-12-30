@@ -13,33 +13,35 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 | 007 | UUIDv7 application-generated identifiers | Accepted & implemented |
 | 008 | Scaled integer money, quantity and costing; no decimal/float persistence | Accepted & implemented |
 | 009 | UTC timestamps stored as ticks; DateOnly as ISO text | Accepted & implemented |
-| 010 | 65-table modular schema with metadata and sync tables | Accepted & implemented |
+| 010 | Modular schema with metadata and sync tables | Accepted & implemented (66 current tables) |
 | 011 | Base types, audit foreign keys and RowVersion concurrency | Accepted & implemented |
 | 012 | Soft deletion for masters, never for transactions | Accepted & implemented |
 | 013 | Immutable posted records enforced by ORM and SQLite triggers | Accepted & implemented |
-| 014 | Weighted-average perpetual inventory; every change is a StockMovement | Accepted & implemented in schema/math and current workflows (purchases, sales, sale returns, opening stock); purchase returns/transfers pending |
+| 014 | Weighted-average perpetual inventory; every change is a StockMovement | Accepted & implemented in schema/math and current workflows (purchases, purchase returns, sales, sale returns, opening stock, adjustments/counts); inter-branch transfers pending |
 | 015 | Transaction-bound document numbering with rollback safety | Accepted & implemented |
-| 016 | Double-entry journals and party subledgers tied to control accounts | Accepted & implemented for current workflows; deferred documents pending |
+| 016 | Double-entry journals and party subledgers tied to control accounts | Accepted & implemented for current workflows; inter-branch transfers/payment/expense reversals pending |
 | 017 | Sales/purchase settlement model: Paid + AdvanceApplied + Credit | Accepted & implemented in schema and workflows |
 | 018 | One unified Payments table plus CashTransactions for cash methods | Accepted & implemented |
 | 019 | Historical document snapshots and configurable localized resources | Accepted & implemented in schema; snapshot population in workflows; receipt template schema pending |
 | 020 | Integer basis-point tax and rounding rules | Working defaults implemented (tax-exclusive sales; purchase tax capitalized; per-line tax); final tax model open |
-| 021 | Decimal-free weighted-average cost with purchase-return variance | Accepted & implemented in schema/math; purchase-return workflow and final variance policy pending |
+| 021 | Decimal-free weighted-average cost with purchase-return variance | Accepted & implemented in schema/math/workflow; final variance/refund policy needs accountant sign-off |
 | 022 | Dependency licence gate: MIT/Apache-2.0/BSD only, no paid controls | Accepted & verified |
 | 023 | Serilog + ProblemDetails + Swagger in Development | Accepted & implemented |
 | 024 | Embedded JSON localization catalogs (en/ur/sd), RTL support | Accepted & implemented |
 | 025 | API startup applies migrations by default; single host deployment | Accepted & implemented |
 | 026 | Legacy NuGet package choices: Avalonia, Serilog, xUnit | Decided; review triggers noted |
-| 027 | Password/PIN hashing library and authentication scheme | Open |
+| 027 | Password hashing and local bearer-session authentication | Accepted & implemented; LAN transport remains open |
 | 028 | Tax scope, inclusive/exclusive pricing and tax accounts | Open |
 | 029 | Chart-of-accounts codes and variance/cash-over-short classification | Seeded working defaults; accountant sign-off open |
 | 030 | Backup/restore automation and encryption at rest | Proposed/open |
 | 031 | Receipt template JSON format and print transports | Open |
 | 032 | Sync architecture and PostgreSQL migration strategy | Future/deferred |
-| 033 | Local single-operator mode and idempotent baseline seed | Accepted & implemented; auth deferred |
+| 033 | First-run Owner setup and idempotent baseline seed | Accepted & implemented |
 | 034 | Cash-drawer availability guard and close-session negative-cash rule | Accepted & implemented |
-| 035 | Sale-return refund/credit and restock policy | Accepted & implemented |
+| 035 | Sale-return refund/credit and restock policy | Accepted & implemented; credit-sale cash-refund policy open |
 | 036 | Desktop shell caching, bootstrap refresh, connection banner and localization | Accepted & implemented |
+| 037 | Held bills and full sale reversal | Accepted & implemented |
+| 038 | Purchase returns at current weighted average with `4300` variance posting | Accepted & implemented; final variance policy open |
 
 ---
 
@@ -77,7 +79,7 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 **Context:** SQLite is ideal for a single-PC offline POS but unsafe when multiple machines open the same file on a network share. LAN terminals need concurrency control.
 
-**Decision:** Only the host API process opens the SQLite file. Desktop terminals talk HTTP to the API. Default API binding is `http://127.0.0.1:5187` (loopback). LAN binding (`0.0.0.0` or a specific LAN IP) is intentionally deferred until authentication, TLS/trust, firewall guidance and permission model are in place. Desktop `ApiClient` defaults to the same local URL and honors `KIRYANA_API_URL`.
+**Decision:** Only the host API process opens the SQLite file. Desktop terminals talk HTTP to the API. Default API binding is `http://127.0.0.1:5187` (loopback). Authentication and API permissions are implemented, but LAN binding (`0.0.0.0` or a specific LAN IP) remains deferred until TLS/trust, device enrollment and firewall/deployment guidance are in place. Desktop `ApiClient` defaults to the same local URL and honors `KIRYANA_API_URL`.
 
 **Consequences:** Single-PC mode works fully offline today (API + desktop application). LAN mode requires host startup plus auth work before exposing the service. Never place the DB file on SMB/NFS.
 
@@ -111,7 +113,7 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 **Consequences:** Sortable, consistent timestamps and working EF queries. Raw SQL readers must know ticks are integers; migrations must not reintroduce default DateTimeOffset columns.
 
-### ADR-010: 65-table modular schema with metadata and sync tables
+### ADR-010: Modular schema with metadata and sync tables
 
 **Decision:** Eight modules (Core 13, Catalog 10, Inventory 8, Sales 6, Purchasing 4, Parties 4, Finance 11, System 9). Include metadata/support tables beyond the original brief: `Languages`, `LocalizedResources`, `ReceiptTemplates`, `ProductTranslations`, `StockTransfers`, `StockTransferItems`, `FiscalPeriods`, `SyncConflicts`, `IdempotencyKeys`, `BackupHistories`, `PrintJobs`, `DeviceRegistrations`, etc.
 
@@ -137,7 +139,7 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 ### ADR-014: Weighted-average perpetual inventory
 
-**Decision:** Maintain branch/product `StockBalances` (quantity, average cost, reorder level) updated only alongside a `StockMovement`. Purchases/openings/returns-in use actual cost or original sale cost; issues and purchase returns use current average; sale returns restore original cost; transfer dispatch/receipt move carrying value. No negative stock. Algorithm implemented in `WeightedAverageCost` and unit-tested; product opening stock, purchases, sales and sale returns post stock movements atomically with checks. Purchase returns and stock transfers are not yet implemented; batch-tracked lines are rejected with `batch_tracking_not_supported`.
+**Decision:** Maintain branch/product `StockBalances` (quantity, average cost, reorder level) updated only alongside a `StockMovement`. Purchases/openings/returns-in use actual cost or original sale cost; issues and purchase returns use current average; sale returns restore original cost; stock adjustments/counts and future transfers use current weighted-average cost. No negative stock. Algorithm implemented in `WeightedAverageCost` and unit-tested; product opening stock, purchases, purchase returns, sales, sale returns, stock adjustments and physical counts post stock movements atomically with checks. Inter-branch stock transfers are not yet implemented; batch/expiry-tracked lines are rejected with `batch_tracking_not_supported`.
 
 **Consequences:** Real-time COGS/inventory value without layers; purchase returns can create price variance. Batch/expiry tracking is additive and does not replace product-level valuation. Workflow layer enforces transactionality and stock checks for implemented postings.
 
@@ -151,7 +153,7 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 **Decision:** Every financial posting creates a balanced `JournalEntry`/`JournalLine` set (header check enforces equal positive totals; lines enforce single direction). `CustomerLedgerEntries` and `SupplierLedgerEntries` are append-only subledgers with running balances; `Customers.BalancePaisa`/`Suppliers.BalancePaisa` are their concurrency-protected projections. AR/AP control `JournalLines` carry optional `CustomerId`/`SupplierId`. Source-document fields and `JournalEntryId` on ledger rows provide traceability.
 
-**Consequences:** Complete audit trail and trial balance. Implemented posting services construct balanced journals, write party ledgers and reconcile trial balance/control tie-outs in workflow tests; system accounts `1000`-`6400` are seeded. A zero-value document cannot have a journal (header total must be positive) - the posting rules call this out explicitly. Deferred documents (purchase returns, adjustments/counts/transfers, reversals) must follow the same rules when added.
+**Consequences:** Complete audit trail and trial balance. Implemented posting services construct balanced journals, write party ledgers and reconcile trial balance/control tie-outs in workflow tests; system accounts `1000`-`6400` are seeded. A zero-value document cannot have a journal (header total must be positive) - the posting rules call this out explicitly. Deferred documents (inter-branch transfers, payment/expense reversals) must follow the same rules when added.
 
 ### ADR-017: Settlement formula Paid + AdvanceApplied + Credit = GrandTotal
 
@@ -181,7 +183,7 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 **Decision:** Purchases capitalize actual cost (including non-recoverable tax and allocated invoice discounts); sales/purchase returns issue at current weighted-average cost except sale returns that restock at original sale cost. Purchase return header stores `InventoryValueRemovedPaisa` at current average and `PurchasePriceVariancePaisa = GrandTotalPaisa - InventoryValueRemovedPaisa`. Checks enforce all formulas.
 
-**Consequences:** Economic cost differences from supplier returns are transparent. System account `4300` Purchase Price Variance is seeded as a working default; purchase-return posting remains deferred and final classification needs accountant sign-off (ADR-029).
+**Consequences:** Economic cost differences from supplier returns are transparent. System account `4300` Purchase Price Variance is seeded as a working default; purchase-return posting is implemented and tested (ADR-038) while final classification needs accountant sign-off (ADR-029).
 
 ### ADR-022: Dependency licence gate
 
@@ -197,7 +199,7 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 ### ADR-024: Localization catalogs and RTL
 
-**Decision:** Embedded JSON catalogs per language in Desktop (`en`, `ur`, `sd`; 426 keys each with key/placeholder parity and referenced-key validation), loaded by `LocalizationService`/`LocalizationManager` through `LocalizedText`; XAML contains no literal user-facing strings. Language switch updates all bound text and sets `FlowDirection` RTL for `ur`/`sd`, LTR for `en` while preserving loaded page data. Server machine error codes are mapped to localized `Error.*` keys. Database seeds corresponding `Languages` rows and provides translation/override tables; receipts and print jobs capture language.
+**Decision:** Embedded JSON catalogs per language in Desktop (`en`, `ur`, `sd`; 538 keys each with key/placeholder parity and referenced-key validation), loaded by `LocalizationService`/`LocalizationManager` through `LocalizedText`; XAML labels/placeholders use localization (shell brand `K`/`KiryanaPOS` remains a brand identifier). Language switch updates all bound text and sets `FlowDirection` RTL for `ur`/`sd`, LTR for `en` while preserving loaded page data. Server machine error codes are mapped to localized `Error.*` keys. Database seeds corresponding `Languages` rows and provides translation/override tables; receipts and print jobs capture language.
 
 **Consequences:** Adding a UI language requires a catalog and `LanguageOption`; adding store-custom text uses `LocalizedResources`. Full resource coverage for implemented screens is enforced by catalog validation; future screens/receipts must maintain parity. Bundled fonts remain pending.
 
@@ -213,13 +215,15 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 **Consequences:** Pinned restore is reproducible. Version bumps require rebuilding/testing and updating `LICENSES.md`.
 
-### ADR-027: Password/PIN hashing and authentication **[OPEN]**
+### ADR-027: Password hashing and authentication **[ACCEPTED & IMPLEMENTED]**
 
-**Context:** `Users` has `PasswordHash`, `PinHash`, `SecurityStamp`, lockout fields; `UserSessions` has hashed refresh tokens. Local single-PC mode seeds `owner` with sentinel password `!local-operator-mode` and no login (ADR-033); no real authentication implementation exists yet.
+**Context:** The service needs first-run local Owner setup, local authentication and backend permission enforcement without a paid identity provider.
 
 **Options (all free/open source):** ASP.NET Core Identity's `PasswordHasher<T>` (built into the shared framework, PBKDF2, MIT/.NET licence) with a simple custom user store; or a free OSS Argon2 library. JWT bearer tokens (built-in) vs cookie+refresh token sessions. PIN hashing for quick unlock.
 
-**Decision needed before LAN exposure:** auth mechanism, token lifetimes, refresh rotation, lockout thresholds, PIN policy, first-run admin bootstrap, and how local operator mode transitions to authenticated users. Recommendation: ASP.NET Core `PasswordHasher<User>` + short-lived JWT access tokens + hashed rotating refresh tokens in `UserSessions`; no paid identity provider.
+**Decision:** Use ASP.NET Core Identity `PasswordHasher<User>` (PBKDF2) with a custom user store. First-run Owner setup replaces the old sentinel hash with a password chosen locally; no universal password is seeded. Login issues a random 256-bit opaque bearer token and stores only its SHA-256 hash in `UserSessions.RefreshTokenHash`. Sessions expire after 12 hours or 30 minutes idle. Five failed attempts trigger a 15-minute lockout. Logout, password changes, cashier password reset and deactivation revoke sessions. No refresh endpoint is currently used; users sign in again after expiry. PIN login is deferred.
+
+**Consequences:** Business endpoints require authenticated sessions and explicit permission metadata. Role plus per-user overrides are evaluated by the API. LAN is still prohibited because TLS, device trust and deployment controls are not implemented (ADR-005).
 
 ### ADR-028: Tax scope and inclusive/exclusive pricing **[OPEN]**
 
@@ -241,11 +245,11 @@ See ADR-020. Needs product owner/accountant input: sales tax registration, rate(
 
 Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUIDv7 IDs prepare for future cloud sync. Target: host API syncs through an outbox to a cloud/PostgreSQL service; no terminal talks to cloud directly in initial design; financial conflicts become `SyncConflicts` and are never silently overwritten. No sync code is in scope for this milestone.
 
-### ADR-033: Local single-operator mode and idempotent baseline seed
+### ADR-033: First-run Owner setup and idempotent baseline seed
 
-**Decision:** On a fresh database after migrations, `DatabaseInitializer` calls `StoreSetupSeeder`, which idempotently creates: store `MAIN` (name configurable via `Store:Name`, default `My Kiryana Store`), branch `MAIN` (`Store:BranchName`), local operator `owner` (`Store:OperatorName`) with sentinel password `!local-operator-mode` and no login UI, system `owner`/`cashier` roles and permissions (`catalog.manage`, `sales.post`, `sales.return`, `purchases.post`, `parties.manage`, `cash.manage`, `reports.view`, `settings.manage`; cashier receives `sales.post`), system accounts `1000`-`6400` including `1010` card clearing, `1020` bank clearing, `1030` wallet clearing, `1090` other clearing, `4300` purchase price variance and `5200` cash over/short, units `PC/KG/GM/LTR/ML/DOZEN`, categories `GEN/BEV/GRO/DAI/SNA/HOU`, payment methods `CASH/CARD/BANK/WALLET`, expense categories `RENT/UTIL/SAL/TRANS/OTHER` mapped to accounts `6000`-`6400`, an open fiscal period `FY{year}`, a `MAIN` cash register and an initial open zero-float `CashSession` (`CS-{year}-000001`). Number sequences are created lazily on first allocation with yearly reset, default padding 6 and prefixes `INV-`, `SR-`, `PUR-`, `PR-`, `ADJ-`, `SC-`, `TR-`, `PAY-`, `EXP-`, `JV-`, `CS-`.
+**Decision:** On a fresh database after migrations, `DatabaseInitializer` calls `StoreSetupSeeder`, which idempotently creates the store, branch, setup-pending Owner identity, exactly two system roles (Owner and Cashier), the permission catalog, system accounts, units, categories, payment methods, expense categories, open fiscal period, main register and initial zero-float cash session. First-run Owner setup is completed from the local desktop with a chosen username/password; there is no default password. Existing stores get an idempotent permission catalog/grant upgrade without overwriting business data. Number sequences are created lazily on first allocation with yearly reset, default padding 6 and prefixes `INV-`, `SR-`, `PUR-`, `PR-`, `ADJ-`, `SC-`, `TR-`, `PAY-`, `EXP-`, `JV-`, `CS-`.
 
-**Consequences:** A fresh single-PC install is immediately usable offline with no onboarding wizard; `PostingSupport.ResolveContextAsync` uses the seeded store/branch/owner until authentication exists. The sentinel password is not real authentication and LAN exposure remains forbidden until ADR-027/005 are implemented. Seeder changes must remain idempotent and not overwrite existing store data.
+**Consequences:** A fresh single-PC install is usable offline after the Owner completes first-run setup. Authenticated API requests set the posting actor; internal jobs/tests without an authenticated request use the seeded Owner. LAN exposure remains forbidden until ADR-005 transport/device controls are implemented. Seeder changes remain idempotent and do not overwrite existing store data.
 
 ### ADR-034: Cash-drawer availability guard and close-session negative-cash rule
 
@@ -257,13 +261,25 @@ Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUID
 
 **Decision:** `CreateSaleReturnAsync` references the original posted sale/items and validates cumulative returned quantity (including prior returns) against original quantity, converts return quantity using the original line snapshot, prorates original line discount and invoice discount share across partial returns (remaining share on the last return), recomputes tax from the original rate on discounted net, and requires non-batch-tracked products (`batch_tracking_not_supported`). `RestockInventory` restores stock at original sale cost and reverses COGS when true and product is stock-tracked; false writes no stock movement and restores no cost. `RefundMethodId` present: the full return `GrandTotal` is refunded externally via one `SaleRefund` `Payment` and cash refunds require an open session plus available drawer cash; `RefundMethodId` omitted: the full total is credited to the identified customer (`walk_in_refund_required` for walk-in). Split refund+credit is not exposed; both values are stored on the return with `GrandTotal = Refunded + Credit`.
 
-**Consequences:** Callers choose either external refund or customer credit, not both; walk-ins must use an external refund method. API and desktop support the full policy with cumulative quantity limits and immutable posted returns.
+**Consequences:** Callers choose either external refund or customer credit, not both; walk-ins must use an external refund method. API and desktop support the full policy with cumulative quantity limits and immutable posted returns. Refunding an unpaid credit sale in cash is an open policy risk because the return credits the receivable and the refund creates a new receivable while paying cash; a future policy should cap/route credit-sale refunds to the customer account (see `KNOWN_ISSUES.md`).
 
 ### ADR-036: Desktop shell caching, refresh, connection banner and localization
 
-**Decision:** `MainWindowViewModel` creates and caches page viewmodels for the application lifetime so in-progress POS cart state survives navigation. Each page `LoadAsync()` refreshes data when navigated to. `PageViewModel` exposes `DataChanged`/`NotifyDataChanged()`; pages invoke it after postings (POS sale, sale return, purchase, party save/payment, cash operations) and the shell refreshes bootstrap/store/business-date/drawer info after navigation and after page postings. `ApiClient` uses `HttpClient` with base URL `http://127.0.0.1:5187` or `KIRYANA_API_URL`; timeout and unreachable responses are distinguished; ProblemDetails `code` values map to `Error.*` catalog keys. When the API is unreachable, the shell shows a retryable banner and pages show localized errors. Desktop uses embedded `en`/`ur`/`sd` catalogs (426 keys, parity and referenced-key validation), `LocalizedText` markup, runtime language switching preserving loaded data and `FlowDirection` LTR/RTL. Money parsing/formatting uses integer-safe `Formatters`.
+**Decision:** `MainWindowViewModel` creates and caches page viewmodels for the application lifetime so in-progress POS cart state survives navigation. Each page `LoadAsync()` refreshes data when navigated to. `PageViewModel` exposes `DataChanged`/`NotifyDataChanged()`; pages invoke it after postings (POS sale, sale return, purchase/purchase return, inventory adjustment/count, party save/payment, cash operations, settings) and the shell refreshes bootstrap/store/business-date/drawer info after navigation and after page postings. `ApiClient` uses `HttpClient` with base URL `http://127.0.0.1:5187` or `KIRYANA_API_URL`; timeout and unreachable responses are distinguished; ProblemDetails `code` values map to `Error.*` catalog keys. When the API is unreachable, the shell shows a retryable banner and pages show localized errors. Desktop uses embedded `en`/`ur`/`sd` catalogs (538 keys, parity and referenced-key validation), `LocalizedText` markup, runtime language switching preserving loaded data and `FlowDirection` LTR/RTL. Money parsing/formatting uses integer-safe `Formatters`.
 
 **Consequences:** Navigation is fast and cart state is retained; screens must refresh on load and raise `DataChanged` after mutations to keep shell indicators current. The connection banner supports manual Retry; there is no background polling yet. New UI text must be added to all three catalogs.
+
+### ADR-037: Held bills and full sale reversal
+
+**Decision:** Held bills are branch-scoped drafts (`HeldSales`/`HeldSaleItems`) created, resumed and voided through `/api/sales/holds` with `sales.hold` permission. Holding computes line/tax/discount totals from current prices and stores snapshots, sets a unique `HOLD-...` number and 14-day expiry, and posts no stock, cash, ledger or journal rows. Resume marks the bill `Resumed`; completing a sale with `HeldSaleId` requires resuming first and marks it `Completed` in the same transaction as the sale. Void marks `Voided`. Full sale reversal (`POST /api/sales/{id}/reverse`, `sales.cancel`) posts a full return over all remaining quantities with the return rules and marks the sale `Reversed` when complete.
+
+**Consequences:** Abandoned holds expire after 14 days and disappear from active lists; they can be voided without accounting effect. Reusing a completed/voided/expired hold is rejected (`held_sale_invalid`/`held_sale_expired`). Held checkout uses current resolved prices at completion; terminal price drift between hold and resume can change totals, and cash-refund policy for reversed credit sales remains open as noted in ADR-035.
+
+### ADR-038: Purchase returns and weighted-average variance
+
+**Decision:** Purchase returns reference the original purchase/items, validate cumulative returned quantity and cumulative available stock across duplicate product lines, allocate original invoice discount with a final remainder, credit the supplier at original purchase cost/tax, remove inventory at current weighted average, and post the difference `PurchasePriceVariancePaisa` to seeded account `4300`. The return number is allocated inside the transaction and full cumulative return marks the purchase `Reversed`. RefundReceived is currently zero (full supplier credit).
+
+**Consequences:** Purchase returns never drive stock negative and roll back completely on `insufficient_stock`. Accountant sign-off is still needed for final variance classification and for a future supplier cash-refund/negotiated-credit workflow.
 
 ---
 
@@ -275,7 +291,7 @@ Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUID
 - Three filtered unique product-unit indexes now generate correctly using named `HasIndex` overloads; verified in regenerated migration and passing constraint tests.
 - SQLite concurrency test passes with `BEGIN IMMEDIATE` serialization (no manual retry logic required in the test).
 - All 93 restored packages have permissive licences (MIT/Apache-2.0/BSD-3-Clause); zero paid dependencies.
-- Working defaults chosen and implemented: tax-exclusive pricing, purchase tax capitalized into inventory, invoice discounts allocated by line net via largest remainder, `4300` purchase price variance and `5200` cash over/short system accounts seeded, store-wide credit-limit checks, `owner` sentinel local mode and baseline seed (ADR-033).
+- Working defaults chosen and implemented: tax-exclusive pricing, purchase tax capitalized into inventory, invoice discounts allocated by line net via largest remainder, `4300` purchase price variance and `5200` cash over/short system accounts seeded, store-wide credit-limit checks, and first-run Owner setup/baseline seed (ADR-033).
 - Sale return policy resolved for this milestone: full external refund via `RefundMethodId` or full customer credit when omitted; walk-in requires external refund; no split refund+credit; batch-tracked lines rejected; UI smoke verified return/refund and stock restore (ADR-035).
 - Cash-drawer guard and negative-expected close rule implemented with localized `insufficient_cash`/`cash_drawer_overdrawn` errors and integration tests (ADR-034).
 - Desktop shell behavior verified by Release build, catalog parity validation, automated checks and manual UI smoke for all implemented pages, RTL language switching with loaded data, duplicate product SKU error, overdraw error, cash session close/reopen, reports and API retry banner (ADR-036).
@@ -284,11 +300,11 @@ Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUID
 
 1. Final tax model and rates (inclusive vs exclusive, recoverable purchase tax, invoice-discount taxable base) (ADR-020/028). Owner: product owner/accountant.
 2. Final chart-of-accounts codes and variance/cash-short classification; working defaults `4300`/`5200` are seeded (ADR-029). Owner: accountant.
-3. Purchase-return valuation, variance and invoice-discount credit policy (BUSINESS_RULES 8; ADR-021). Owner: product owner/accountant.
-4. Authentication/hash/JWT/refresh policy, transitioning from local `owner` sentinel mode and first-run bootstrap (ADR-027/033). Owner: technical lead.
-5. LAN binding, TLS trust and host hardening policy (ADR-005). Owner: technical lead/deployment.
+3. Purchase-return final variance classification, negotiated credits and supplier cash refunds (BUSINESS_RULES 8; ADR-021/038). Owner: product owner/accountant.
+4. Credit-sale cash-refund policy: decide whether external refund on an unpaid credit sale must be blocked or limited to paid/advance amounts (ADR-035; `KNOWN_ISSUES.md` H-1). Owner: product owner/accountant.
+5. LAN binding, TLS trust, device enrollment and host hardening before any non-loopback API binding (ADR-005). Owner: technical lead/deployment.
 6. Backup retention, restore procedure and encryption at rest (ADR-030). Owner: technical lead.
 7. Receipt template JSON schema/printing integration (ADR-031). Owner: product owner/technical lead.
 8. Localized font bundling (Noto Nastaliq Urdu/Sindhi) and catalog coverage for future screens/receipts (ADR-024/036). Owner: UI lead.
-9. `HeldSales.HoldNumber` format and draft document numbering policy, plus payment/expense reversal workflows and idempotency middleware. Owner: technical lead.
-10. Per-branch vs store-wide credit-limit checks and backdated ledger entry policy (store-wide applies now); stock count/transfer and batch/expiry policies. Owner: product owner/accountant.
+9. Payment/expense reversal workflows, idempotency middleware and SQLite busy-retry tuning. Owner: technical lead.
+10. Per-branch vs store-wide credit-limit checks, backdated ledger entry policy and report invoice-discount allocation policy; inter-branch transfer and batch/expiry design. Owner: product owner/accountant.

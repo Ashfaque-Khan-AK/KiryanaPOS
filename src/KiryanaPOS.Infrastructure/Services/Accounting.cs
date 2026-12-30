@@ -12,6 +12,7 @@ internal static class AccountCodes
     public const string OtherClearing = "1090";
     public const string AccountsReceivable = "1100";
     public const string Inventory = "1200";
+    public const string InventoryInTransit = "1210";
     public const string AccountsPayable = "2000";
     public const string TaxPayable = "2100";
     public const string OwnerEquity = "3000";

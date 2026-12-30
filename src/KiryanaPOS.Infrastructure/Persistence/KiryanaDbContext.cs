@@ -36,6 +36,9 @@ public sealed class KiryanaDbContext : DbContext
     {
     }
 
+    /// <summary>Authenticated API actor for this request; null for internal jobs and tests.</summary>
+    public Guid? CurrentUserId { get; set; }
+
     // Core
     public DbSet<Store> Stores => Set<Store>();
     public DbSet<Branch> Branches => Set<Branch>();
@@ -47,6 +50,7 @@ public sealed class KiryanaDbContext : DbContext
     public DbSet<Permission> Permissions => Set<Permission>();
     public DbSet<UserRole> UserRoles => Set<UserRole>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
+    public DbSet<UserPermissionOverride> UserPermissionOverrides => Set<UserPermissionOverride>();
     public DbSet<UserSession> UserSessions => Set<UserSession>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();

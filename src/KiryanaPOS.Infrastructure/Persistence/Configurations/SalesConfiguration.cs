@@ -62,6 +62,8 @@ internal static class SalesConfiguration
             e.OptionalText(x => x.BarcodeSnapshot, 64);
             e.Property(x => x.ConversionNumerator).HasDefaultValue(1L);
             e.Property(x => x.ConversionDenominator).HasDefaultValue(1L);
+            e.Property(x => x.InvoiceDiscountSharePaisa).HasDefaultValue(0L);
+            e.Property(x => x.NetRevenuePaisa).HasDefaultValue(0L);
             e.HasIndex(x => new { x.SaleId, x.LineNumber }).IsUnique();
             e.HasIndex(x => x.ProductId);
             e.HasIndex(x => x.ProductUnitId);
@@ -122,6 +124,8 @@ internal static class SalesConfiguration
             e.Text(x => x.ProductNameSnapshot, 200);
             e.Text(x => x.UnitNameSnapshot, 64);
             e.Property(x => x.RestockInventory).HasDefaultValue(true);
+            e.Property(x => x.InvoiceDiscountSharePaisa).HasDefaultValue(0L);
+            e.Property(x => x.NetRevenuePaisa).HasDefaultValue(0L);
             e.HasIndex(x => new { x.SaleReturnId, x.LineNumber }).IsUnique();
             e.HasIndex(x => x.SaleItemId);
             e.HasIndex(x => x.ProductId);

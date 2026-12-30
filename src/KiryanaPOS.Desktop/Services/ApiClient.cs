@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Net.Http.Headers;
 using KiryanaPOS.Contracts.Cash;
 using KiryanaPOS.Contracts.Catalog;
 using KiryanaPOS.Contracts.Parties;
@@ -39,14 +40,103 @@ public sealed class ApiClient
 
     public string BaseAddress => _http.BaseAddress?.ToString() ?? DefaultBaseUrl;
 
+    public Task<AuthSetupStatusDto> GetAuthSetupStatusAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<AuthSetupStatusDto>(HttpMethod.Get, "api/auth/setup-status", null, cancellationToken);
+
+    public Task<AuthSetupStatusDto> SetupOwnerAsync(OwnerSetupRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<AuthSetupStatusDto>(HttpMethod.Post, "api/auth/setup-owner", request, cancellationToken);
+
+    public Task<LoginResultDto> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<LoginResultDto>(HttpMethod.Post, "api/auth/login", request, cancellationToken);
+
+    public Task ChangePasswordAsync(ChangePasswordRequest request, CancellationToken cancellationToken = default) =>
+        SendNoContentAsync(HttpMethod.Post, "api/auth/change-password", request, cancellationToken);
+
+    public void SetAccessToken(string? accessToken) =>
+        _http.DefaultRequestHeaders.Authorization = string.IsNullOrWhiteSpace(accessToken)
+            ? null
+            : new AuthenticationHeaderValue("Bearer", accessToken);
+
+    public Task LogoutAsync(CancellationToken cancellationToken = default) =>
+        SendNoContentAsync(HttpMethod.Post, "api/auth/logout", null, cancellationToken);
+
+    public Task<IReadOnlyList<ManagedUserDto>> GetUsersAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<ManagedUserDto>>(HttpMethod.Get, "api/auth/users", null, cancellationToken);
+
+    public Task<IReadOnlyList<PermissionDto>> GetPermissionsAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<PermissionDto>>(HttpMethod.Get, "api/auth/permissions", null, cancellationToken);
+
+    public Task<ManagedUserDto> CreateCashierAsync(CreateCashierRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<ManagedUserDto>(HttpMethod.Post, "api/auth/users/cashiers", request, cancellationToken);
+
+    public Task<ManagedUserDto> SetCashierPermissionsAsync(Guid userId, CashierPermissionRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<ManagedUserDto>(HttpMethod.Put, $"api/auth/users/{userId}/permissions", request, cancellationToken);
+
+    public Task<ManagedUserDto> SetCashierActiveAsync(Guid userId, bool active, CancellationToken cancellationToken = default) =>
+        SendAsync<ManagedUserDto>(HttpMethod.Post, $"api/auth/users/{userId}/{(active ? "activate" : "deactivate")}", null, cancellationToken);
+
+    public Task ResetCashierPasswordAsync(Guid userId, ResetCashierPasswordRequest request, CancellationToken cancellationToken = default) =>
+        SendNoContentAsync(HttpMethod.Post, $"api/auth/users/{userId}/reset-password", request, cancellationToken);
+
     public Task<BootstrapDto> GetBootstrapAsync(CancellationToken cancellationToken = default) =>
         SendAsync<BootstrapDto>(HttpMethod.Get, "api/bootstrap", null, cancellationToken);
+
+    public Task<StoreSettingsDto> GetStoreSettingsAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<StoreSettingsDto>(HttpMethod.Get, "api/settings/store", null, cancellationToken);
+
+    public Task<IReadOnlyList<BackupHistoryDto>> GetBackupsAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<BackupHistoryDto>>(HttpMethod.Get, "api/backups", null, cancellationToken);
+
+    public Task<BackupHistoryDto> CreateBackupAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<BackupHistoryDto>(HttpMethod.Post, "api/backups", null, cancellationToken);
+
+    public Task<BackupRestoreResultDto> RestoreBackupAsync(Guid backupId, CancellationToken cancellationToken = default) =>
+        SendAsync<BackupRestoreResultDto>(HttpMethod.Post, $"api/backups/{backupId}/restore", null, cancellationToken);
+
+    public Task SaveStoreSettingsAsync(SaveStoreSettingsRequest request, CancellationToken cancellationToken = default) =>
+        SendNoContentAsync(HttpMethod.Put, "api/settings/store", request, cancellationToken);
+
+    public Task<IReadOnlyList<CatalogLabelDto>> GetCategoriesAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<CatalogLabelDto>>(HttpMethod.Get, "api/categories", null, cancellationToken);
+
+    public Task<CatalogLabelDto> SaveCategoryAsync(SaveCatalogLabelRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<CatalogLabelDto>(HttpMethod.Post, "api/categories", request, cancellationToken);
+
+    public Task<IReadOnlyList<CatalogLabelDto>> GetBrandsAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<CatalogLabelDto>>(HttpMethod.Get, "api/brands", null, cancellationToken);
+
+    public Task<CatalogLabelDto> SaveBrandAsync(SaveCatalogLabelRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<CatalogLabelDto>(HttpMethod.Post, "api/brands", request, cancellationToken);
 
     public Task<IReadOnlyList<ProductDto>> GetProductsAsync(CancellationToken cancellationToken = default) =>
         SendAsync<IReadOnlyList<ProductDto>>(HttpMethod.Get, "api/products", null, cancellationToken);
 
     public Task<SaveProductResultDto> SaveProductAsync(SaveProductRequest request, CancellationToken cancellationToken = default) =>
         SendAsync<SaveProductResultDto>(HttpMethod.Post, "api/products", request, cancellationToken);
+
+    public Task<IReadOnlyList<ProductUnitAdminDto>> GetProductUnitsAsync(Guid productId, CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<ProductUnitAdminDto>>(HttpMethod.Get, $"api/products/{productId}/units", null, cancellationToken);
+
+    public Task<ProductBarcodeLookupDto> FindProductByBarcodeAsync(string barcode, CancellationToken cancellationToken = default) =>
+        SendAsync<ProductBarcodeLookupDto>(HttpMethod.Get, $"api/products/barcode/{Uri.EscapeDataString(barcode)}", null, cancellationToken);
+
+    public Task<ProductUnitAdminDto> SaveProductUnitAsync(Guid productId, SaveProductUnitRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<ProductUnitAdminDto>(HttpMethod.Post, $"api/products/{productId}/units", request, cancellationToken);
+
+    public Task<IReadOnlyList<ProductBarcodeDto>> GetProductBarcodesAsync(Guid productId, Guid productUnitId, CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<ProductBarcodeDto>>(HttpMethod.Get, $"api/products/{productId}/units/{productUnitId}/barcodes", null, cancellationToken);
+
+    public Task<ProductBarcodeDto> SaveProductBarcodeAsync(Guid productId, SaveProductBarcodeRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<ProductBarcodeDto>(HttpMethod.Post, $"api/products/{productId}/barcodes", request, cancellationToken);
+
+    public Task<IReadOnlyList<StockMovementDto>> GetStockMovementsAsync(Guid? productId = null, CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<StockMovementDto>>(HttpMethod.Get, productId is null ? "api/inventory/movements" : $"api/inventory/movements?productId={productId}", null, cancellationToken);
+
+    public Task<StockAdjustmentResultDto> CreateStockAdjustmentAsync(CreateStockAdjustmentRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<StockAdjustmentResultDto>(HttpMethod.Post, "api/inventory/adjustments", request, cancellationToken);
+
+    public Task<StockCountResultDto> ReconcileStockCountAsync(CreateStockCountRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<StockCountResultDto>(HttpMethod.Post, "api/inventory/counts/reconcile", request, cancellationToken);
 
     public Task<IReadOnlyList<CustomerDto>> GetCustomersAsync(CancellationToken cancellationToken = default) =>
         SendAsync<IReadOnlyList<CustomerDto>>(HttpMethod.Get, "api/customers", null, cancellationToken);
@@ -75,8 +165,23 @@ public sealed class ApiClient
     public Task<SaleDetailDto> CreateSaleAsync(CreateSaleRequest request, CancellationToken cancellationToken = default) =>
         SendAsync<SaleDetailDto>(HttpMethod.Post, "api/sales", request, cancellationToken);
 
+    public Task<IReadOnlyList<HeldSaleListItemDto>> GetHeldSalesAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<HeldSaleListItemDto>>(HttpMethod.Get, "api/sales/holds", null, cancellationToken);
+
+    public Task<HeldSaleDetailDto> HoldSaleAsync(CreateHeldSaleRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<HeldSaleDetailDto>(HttpMethod.Post, "api/sales/holds", request, cancellationToken);
+
+    public Task<HeldSaleDetailDto> ResumeHeldSaleAsync(Guid id, CancellationToken cancellationToken = default) =>
+        SendAsync<HeldSaleDetailDto>(HttpMethod.Post, $"api/sales/holds/{id}/resume", null, cancellationToken);
+
+    public Task VoidHeldSaleAsync(Guid id, CancellationToken cancellationToken = default) =>
+        SendNoContentAsync(HttpMethod.Delete, $"api/sales/holds/{id}", null, cancellationToken);
+
     public Task<SaleReturnResultDto> CreateSaleReturnAsync(Guid saleId, CreateSaleReturnRequest request, CancellationToken cancellationToken = default) =>
         SendAsync<SaleReturnResultDto>(HttpMethod.Post, $"api/sales/{saleId}/returns", request, cancellationToken);
+
+    public Task<SaleReturnResultDto> ReverseSaleAsync(Guid saleId, ReverseSaleRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<SaleReturnResultDto>(HttpMethod.Post, $"api/sales/{saleId}/reverse", request, cancellationToken);
 
     public Task<IReadOnlyList<PurchaseListItemDto>> GetPurchasesAsync(CancellationToken cancellationToken = default) =>
         SendAsync<IReadOnlyList<PurchaseListItemDto>>(HttpMethod.Get, "api/purchases", null, cancellationToken);
@@ -86,6 +191,9 @@ public sealed class ApiClient
 
     public Task<PurchaseDetailDto> CreatePurchaseAsync(CreatePurchaseRequest request, CancellationToken cancellationToken = default) =>
         SendAsync<PurchaseDetailDto>(HttpMethod.Post, "api/purchases", request, cancellationToken);
+
+    public Task<PurchaseReturnResultDto> CreatePurchaseReturnAsync(Guid purchaseId, CreatePurchaseReturnRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<PurchaseReturnResultDto>(HttpMethod.Post, $"api/purchases/{purchaseId}/returns", request, cancellationToken);
 
     public Task<CashStatusDto> GetCashStatusAsync(CancellationToken cancellationToken = default) =>
         SendAsync<CashStatusDto>(HttpMethod.Get, "api/cash/status", null, cancellationToken);
@@ -148,6 +256,14 @@ public sealed class ApiClient
                 throw new PosApiException("invalid_response", (int)response.StatusCode, exception.Message, exception);
             }
         }
+    }
+
+    private async Task SendNoContentAsync(HttpMethod method, string path, object? body, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (body is not null) request.Content = JsonContent.Create(body, options: JsonOptions);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (!response.IsSuccessStatusCode) throw await BuildExceptionAsync(response, cancellationToken);
     }
 
     private static async Task<PosApiException> BuildExceptionAsync(HttpResponseMessage response, CancellationToken cancellationToken)

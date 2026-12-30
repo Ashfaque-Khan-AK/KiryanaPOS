@@ -1,0 +1,438 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using KiryanaPOS.Api;
+using KiryanaPOS.Application.Common;
+using KiryanaPOS.Application.Abstractions;
+using KiryanaPOS.Contracts.Setup;
+using KiryanaPOS.Contracts.Catalog;
+using KiryanaPOS.Contracts.Parties;
+using KiryanaPOS.Contracts.Sales;
+using KiryanaPOS.Domain.Core;
+using KiryanaPOS.Infrastructure.Persistence;
+using KiryanaPOS.Infrastructure.Services;
+using KiryanaPOS.IntegrationTests.Infrastructure;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace KiryanaPOS.IntegrationTests;
+
+public sealed class SecurityWorkflowTests
+{
+    [Fact]
+    public async Task Cashier_discount_limit_is_enforced_by_sales_service()
+    {
+        await using var host = await PosTestHost.CreateAsync();
+        var bootstrap = await host.CatalogAsync(service => service.GetBootstrapAsync());
+        var categoryId = bootstrap.Categories.First().Id;
+        var unit = bootstrap.Units.Single(item => item.Code == "PC");
+        var product = await host.CatalogAsync(service => service.SaveProductAsync(new SaveProductRequest(null,
+            "CAP-TEST", "Discount cap test", categoryId, unit.Id, 15_000, 0, 0, true, 5_000, 10_000)));
+        Guid cashierId;
+        Guid productUnitId;
+        await using (var db = host.CreateContext())
+        {
+            var storeId = await db.Stores.Select(item => item.Id).SingleAsync();
+            var cashierRole = await db.Roles.SingleAsync(item => item.NormalizedName == "CASHIER");
+            var cashier = new User
+            {
+                StoreId = storeId,
+                UserName = "limited-cashier",
+                NormalizedUserName = "LIMITED-CASHIER",
+                FullName = "Limited Cashier",
+                PasswordHash = "test-only",
+                MaximumDiscountPercent = 5,
+                CreatedAtUtc = DateTimeOffset.UtcNow,
+                RowVersion = 1
+            };
+            db.Users.Add(cashier);
+            db.UserRoles.Add(new UserRole { UserId = cashier.Id, RoleId = cashierRole.Id });
+            var discountPermissionId = await db.Permissions.Where(item => item.Code == "sales.discount.bill")
+                .Select(item => item.Id).SingleAsync();
+            db.UserPermissionOverrides.Add(new UserPermissionOverride
+            {
+                UserId = cashier.Id, PermissionId = discountPermissionId, IsGranted = true
+            });
+            productUnitId = await db.ProductUnits.Where(item => item.ProductId == product.Id)
+                .Select(item => item.Id).SingleAsync();
+            cashierId = cashier.Id;
+            await db.SaveChangesAsync();
+        }
+
+        var bank = bootstrap.PaymentMethods.First(item => !item.IsCashDrawer);
+        async Task<SaleDetailDto> PostSaleAsync(long discount, long amount, string reference)
+        {
+            await using var db = host.CreateContext();
+            db.CurrentUserId = cashierId;
+            return await new SalesService(db, new NumberSequenceAllocator(db)).CreateSaleAsync(new CreateSaleRequest(null,
+                [new SaleLineRequest(product.Id, productUnitId, 1_000, null, 0)], discount,
+                [new TenderRequest(bank.Id, amount, null, reference)], null));
+        }
+        async Task<HeldSaleDetailDto> HoldAsync(long discount, string notes)
+        {
+            await using var db = host.CreateContext();
+            db.CurrentUserId = cashierId;
+            return await new SalesService(db, new NumberSequenceAllocator(db)).HoldSaleAsync(new CreateHeldSaleRequest(null,
+                [new SaleLineRequest(product.Id, productUnitId, 1_000, null, 0)], discount, notes));
+        }
+
+        var allowed = await PostSaleAsync(750, 14_250, "TEST-REF-1");
+        Assert.Equal(14_250, allowed.GrandTotalPaisa);
+
+        var failure = await Assert.ThrowsAsync<AppException>(() => PostSaleAsync(751, 14_249, "TEST-REF-2"));
+        Assert.Equal("discount_limit_exceeded", failure.Code);
+
+        var held = await HoldAsync(750, "Within cashier limit");
+        Assert.Equal(14_250, held.GrandTotalPaisa);
+        var heldFailure = await Assert.ThrowsAsync<AppException>(() => HoldAsync(751, "Over cashier limit"));
+        Assert.Equal("discount_limit_exceeded", heldFailure.Code);
+    }
+
+    [Fact]
+    public async Task Sales_service_rechecks_discount_permission_inside_the_posting_boundary()
+    {
+        await using var host = await PosTestHost.CreateAsync();
+        Guid cashierId;
+        await using (var db = host.CreateContext())
+        {
+            var storeId = await db.Stores.Select(x => x.Id).SingleAsync();
+            var cashierRole = await db.Roles.SingleAsync(x => x.NormalizedName == "CASHIER");
+            var cashier = new User
+            {
+                StoreId = storeId,
+                UserName = "discount-cashier",
+                NormalizedUserName = "DISCOUNT-CASHIER",
+                FullName = "Discount Cashier",
+                PasswordHash = "test-only",
+                CreatedAtUtc = DateTimeOffset.UtcNow,
+                RowVersion = 1
+            };
+            db.Users.Add(cashier);
+            db.UserRoles.Add(new UserRole { UserId = cashier.Id, RoleId = cashierRole.Id });
+            await db.SaveChangesAsync();
+            cashierId = cashier.Id;
+        }
+
+        await using (var db = host.CreateContext())
+        {
+            db.CurrentUserId = cashierId;
+            var cash = await new CashService(db, new NumberSequenceAllocator(db)).GetCashStatusAsync();
+            Assert.True(cash.IsOpen);
+            Assert.Null(cash.SessionId);
+            Assert.Equal(0, cash.ExpectedCashPaisa);
+            Assert.Empty(cash.Transactions);
+
+            var service = new SalesService(db, new NumberSequenceAllocator(db));
+            var failure = await Assert.ThrowsAsync<AppException>(() => service.CreateSaleAsync(
+                new CreateSaleRequest(null, [new SaleLineRequest(Guid.CreateVersion7(), null, 1_000, null, 100)], 0, [], null)));
+            Assert.Equal("permission_denied", failure.Code);
+            Assert.Empty(await db.Sales.ToListAsync());
+        }
+    }
+
+    [Fact]
+    public async Task Owner_setup_login_logout_and_permission_changes_are_enforced_by_the_api()
+    {
+        await using var seeded = await PosTestHost.CreateAsync();
+        await using var server = await SecurityTestServer.StartAsync(seeded.DatabasePath);
+        using var client = server.Client;
+
+        var statusResponse = await client.GetAsync("api/auth/setup-status");
+        var setupStatusContent = await statusResponse.Content.ReadAsStringAsync();
+        Assert.True(statusResponse.IsSuccessStatusCode, $"Setup status failed: {setupStatusContent}");
+        var status = System.Text.Json.JsonSerializer.Deserialize<AuthSetupStatusDto>(setupStatusContent,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        Assert.True(status!.IsOwnerSetupRequired);
+
+        var setup = await client.PostAsJsonAsync("api/auth/setup-owner", new OwnerSetupRequest("owner", "Shop Owner", "a-strong-owner-password-123"));
+        Assert.Equal(HttpStatusCode.OK, setup.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("api/auth/setup-owner", new OwnerSetupRequest("owner", "Shop Owner", "another-strong-password-123"))).StatusCode);
+
+        var owner = await LoginAsync(client, "owner", "a-strong-owner-password-123");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", owner.AccessToken);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("api/test/profit")).StatusCode);
+
+        var categoryResponse = await client.PostAsJsonAsync("api/categories", new SaveCatalogLabelRequest(null, "DRINKS", "Drinks", "Cold and hot drinks"));
+        Assert.Equal(HttpStatusCode.OK, categoryResponse.StatusCode);
+        var category = (await categoryResponse.Content.ReadFromJsonAsync<CatalogLabelDto>())!;
+        Assert.Equal("Drinks", category.Name);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("api/categories", new SaveCatalogLabelRequest(null, "DRINKS", "Duplicate", null))).StatusCode);
+
+        var brandResponse = await client.PostAsJsonAsync("api/brands", new SaveCatalogLabelRequest(null, "LOCAL", "Local Brand", null));
+        Assert.Equal(HttpStatusCode.OK, brandResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsJsonAsync("api/settings/store", new SaveStoreSettingsRequest("Corner Shop", "Main Road", null, "Hyderabad", "Sindh", "03000000000", null, "ur", "Welcome", "Thank you"))).StatusCode);
+        var storeSettings = await client.GetFromJsonAsync<StoreSettingsDto>("api/settings/store");
+        Assert.Equal("Corner Shop", storeSettings!.StoreName);
+        Assert.Equal("Welcome", storeSettings.ReceiptHeader);
+
+        var bootstrap = await client.GetFromJsonAsync<BootstrapDto>("api/bootstrap");
+        var each = bootstrap!.Units.Single(unit => unit.Code == "PC");
+        var dozen = bootstrap.Units.Single(unit => unit.Code == "DOZEN");
+        var kg = bootstrap.Units.Single(unit => unit.Code == "KG");
+        var productResponse = await client.PostAsJsonAsync("api/products", new SaveProductRequest(null, "BISCUIT-1", "Biscuit", category.Id, each.Id, 300, 0, 0, true, Barcode: "890000000001"));
+        Assert.Equal(HttpStatusCode.OK, productResponse.StatusCode);
+        var product = (await productResponse.Content.ReadFromJsonAsync<SaveProductResultDto>())!;
+        var packageResponse = await client.PostAsJsonAsync($"api/products/{product.Id}/units", new SaveProductUnitRequest(null, dozen.Id, 12, 1, true, true, 3_600, "890000000012", "Internal"));
+        Assert.Equal(HttpStatusCode.OK, packageResponse.StatusCode);
+        var package = (await packageResponse.Content.ReadFromJsonAsync<ProductUnitAdminDto>())!;
+        Assert.Equal(12, package.ConversionNumerator);
+        Assert.Equal("890000000012", package.Barcode);
+        var secondaryBarcode = await client.PostAsJsonAsync($"api/products/{product.Id}/barcodes", new SaveProductBarcodeRequest(null, package.Id, "890000000013", "Internal", false));
+        Assert.Equal(HttpStatusCode.OK, secondaryBarcode.StatusCode);
+        Assert.Equal(2, (await client.GetFromJsonAsync<IReadOnlyList<ProductBarcodeDto>>($"api/products/{product.Id}/units/{package.Id}/barcodes"))!.Count);
+        var barcodeMatch = await client.GetFromJsonAsync<ProductBarcodeLookupDto>("api/products/barcode/890000000013");
+        Assert.Equal(product.Id, barcodeMatch!.Product.Id);
+        Assert.Equal(package.Id, barcodeMatch.Unit.Id);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"api/products/{product.Id}/barcodes", new SaveProductBarcodeRequest(null, package.Id, "890000000012", "Internal", false))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync($"api/products/{product.Id}/units", new SaveProductUnitRequest(null, kg.Id, 1, 1, false, false, 300, null, null))).StatusCode);
+        var increase = await client.PostAsJsonAsync("api/inventory/adjustments", new CreateStockAdjustmentRequest("Increase", "Opening backroom stock", [new StockAdjustmentLineRequest(product.Id, 2_500, 100)]));
+        Assert.Equal(HttpStatusCode.Created, increase.StatusCode);
+        var afterIncrease = (await client.GetFromJsonAsync<IReadOnlyList<ProductDto>>("api/products"))!.Single(item => item.Id == product.Id);
+        Assert.Equal(2_500, afterIncrease.StockQuantityMilli);
+        var decrease = await client.PostAsJsonAsync("api/inventory/adjustments", new CreateStockAdjustmentRequest("Damage", "Broken package", [new StockAdjustmentLineRequest(product.Id, 500)]));
+        Assert.Equal(HttpStatusCode.Created, decrease.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("api/inventory/adjustments", new CreateStockAdjustmentRequest("Decrease", "Count correction", [new StockAdjustmentLineRequest(product.Id, 3_000)]))).StatusCode);
+        var movements = await client.GetFromJsonAsync<IReadOnlyList<StockMovementDto>>($"api/inventory/movements?productId={product.Id}");
+        Assert.Equal(2, movements!.Count);
+        var countResponse = await client.PostAsJsonAsync("api/inventory/counts/reconcile",
+            new CreateStockCountRequest("Closing shelf count", [new StockCountLineRequest(product.Id, 2_300)]));
+        Assert.Equal(HttpStatusCode.Created, countResponse.StatusCode);
+        var countResult = (await countResponse.Content.ReadFromJsonAsync<StockCountResultDto>())!;
+        Assert.Equal(1, countResult.VarianceCount);
+        Assert.Equal(30, countResult.GainValuePaisa);
+        Assert.Equal(2_300, (await client.GetFromJsonAsync<IReadOnlyList<ProductDto>>("api/products"))!.Single(item => item.Id == product.Id).StockQuantityMilli);
+        var heldResponse = await client.PostAsJsonAsync("api/sales/holds", new CreateHeldSaleRequest(null,
+            [new SaleLineRequest(product.Id, null, 500, null, 10)], 20, "Customer returning shortly"));
+        Assert.Equal(HttpStatusCode.Created, heldResponse.StatusCode);
+        var held = (await heldResponse.Content.ReadFromJsonAsync<HeldSaleDetailDto>())!;
+        Assert.Equal(30, held.InvoiceDiscountPaisa + held.Items.Single().LineDiscountPaisa);
+        Assert.Equal("Held", held.Status);
+        var heldListResponse = await client.GetAsync("api/sales/holds");
+        var heldListContent = await heldListResponse.Content.ReadAsStringAsync();
+        Assert.True(heldListResponse.IsSuccessStatusCode, $"Held list request failed: {heldListContent}");
+        Assert.Contains((await System.Net.Http.Json.HttpContentJsonExtensions.ReadFromJsonAsync<IReadOnlyList<HeldSaleListItemDto>>(heldListResponse.Content))!, item => item.Id == held.Id);
+        var resumed = await client.PostAsJsonAsync($"api/sales/holds/{held.Id}/resume", new { });
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        Assert.Equal("Resumed", (await resumed.Content.ReadFromJsonAsync<HeldSaleDetailDto>())!.Status);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"api/sales/holds/{held.Id}")).StatusCode);
+
+        var customerResponse = await client.PostAsJsonAsync("api/customers",
+            new SavePartyRequest(null, null, "Reversal Customer", null, null, 1_000_000, true));
+        Assert.Equal(HttpStatusCode.OK, customerResponse.StatusCode);
+        var customer = (await customerResponse.Content.ReadFromJsonAsync<CustomerDto>())!;
+        var saleResponse = await client.PostAsJsonAsync("api/sales", new CreateSaleRequest(customer.Id,
+            [new SaleLineRequest(product.Id, (await client.GetFromJsonAsync<IReadOnlyList<ProductUnitAdminDto>>($"api/products/{product.Id}/units"))!.Single(item => item.UnitId == each.Id).Id, 1_000, null, 0)],
+            0, [], "Reversal test"));
+        var saleContent = await saleResponse.Content.ReadAsStringAsync();
+        Assert.True(saleResponse.StatusCode == HttpStatusCode.Created, $"Sale creation failed: {saleContent}");
+        var sale = (await saleResponse.Content.ReadFromJsonAsync<SaleDetailDto>())!;
+        var reversedResponse = await client.PostAsJsonAsync($"api/sales/{sale.Id}/reverse",
+            new ReverseSaleRequest("Entered against wrong customer", null, null, null));
+        Assert.Equal(HttpStatusCode.Created, reversedResponse.StatusCode);
+        Assert.Equal(sale.GrandTotalPaisa, (await reversedResponse.Content.ReadFromJsonAsync<SaleReturnResultDto>())!.CreditPaisa);
+        Assert.Equal("Reversed", (await client.GetFromJsonAsync<SaleDetailDto>($"api/sales/{sale.Id}"))!.Status);
+
+        var cashierResponse = await client.PostAsJsonAsync("api/auth/users/cashiers", new CreateCashierRequest("cashier1", "Counter Cashier", "a-strong-cashier-password-123"));
+        Assert.Equal(HttpStatusCode.Created, cashierResponse.StatusCode);
+        var cashier = (await cashierResponse.Content.ReadFromJsonAsync<ManagedUserDto>())!;
+        Assert.Equal("Cashier", cashier.Role);
+        Assert.DoesNotContain("reports.profit", cashier.GrantedPermissions);
+
+        var cashierLogin = await LoginAsync(client, "cashier1", "a-strong-cashier-password-123");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", cashierLogin.AccessToken);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("api/test/profit")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("api/test/own-sales")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("api/auth/users")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("api/inventory/movements")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("api/inventory/adjustments", new CreateStockAdjustmentRequest("Increase", "test", [new StockAdjustmentLineRequest(Guid.NewGuid(), 1_000, 100)]))).StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", owner.AccessToken);
+        var update = await client.PutAsJsonAsync($"api/auth/users/{cashier.UserId}/permissions",
+            new CashierPermissionRequest(["catalog.view", "sales.create", "sales.view.own", "cash.view.own", "cash.session.open", "cash.session.close", "reports.profit"], 7));
+        Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+        Assert.Equal(7, (await update.Content.ReadFromJsonAsync<ManagedUserDto>())!.MaximumDiscountPercent);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync($"api/auth/users/{cashier.UserId}/permissions",
+            new CashierPermissionRequest([], 101))).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", cashierLogin.AccessToken);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("api/test/profit")).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("api/auth/logout", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("api/test/own-sales")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Login_lockout_and_account_deactivation_block_new_and_existing_sessions()
+    {
+        await using var seeded = await PosTestHost.CreateAsync();
+        await using var server = await SecurityTestServer.StartAsync(seeded.DatabasePath);
+        using var client = server.Client;
+        await client.PostAsJsonAsync("api/auth/setup-owner", new OwnerSetupRequest("owner", "Shop Owner", "a-strong-owner-password-123"));
+
+        for (var i = 0; i < 4; i++)
+        {
+            var failedLogin = await client.PostAsJsonAsync("api/auth/login", new LoginRequest("owner", "incorrect-password"));
+            var failedLoginContent = await failedLogin.Content.ReadAsStringAsync();
+            Assert.True(failedLogin.StatusCode == HttpStatusCode.Unauthorized, $"Failed login returned {failedLogin.StatusCode}: {failedLoginContent}");
+        }
+        Assert.Equal((HttpStatusCode)423, (await client.PostAsJsonAsync("api/auth/login", new LoginRequest("owner", "incorrect-password"))).StatusCode);
+        Assert.Equal((HttpStatusCode)423, (await client.PostAsJsonAsync("api/auth/login", new LoginRequest("owner", "a-strong-owner-password-123"))).StatusCode);
+
+        await using (var db = seeded.CreateContext())
+        {
+            var owner = await db.Users.SingleAsync();
+            owner.IsLocked = false;
+            owner.FailedAccessCount = 0;
+            owner.LockoutEndUtc = null;
+            await db.SaveChangesAsync();
+        }
+
+        var ownerLogin = await LoginAsync(client, "owner", "a-strong-owner-password-123");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ownerLogin.AccessToken);
+        var cashierResponse = await client.PostAsJsonAsync("api/auth/users/cashiers", new CreateCashierRequest("cashier1", "Counter Cashier", "a-strong-cashier-password-123"));
+        var cashier = (await cashierResponse.Content.ReadFromJsonAsync<ManagedUserDto>())!;
+        var cashierLogin = await LoginAsync(client, "cashier1", "a-strong-cashier-password-123");
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ownerLogin.AccessToken);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"api/auth/users/{cashier.UserId}/deactivate", null)).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", cashierLogin.AccessToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("api/test/own-sales")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Idempotency_replays_completed_request_rejects_body_mismatch_and_survives_server_restart()
+    {
+        await using var seeded = await PosTestHost.CreateAsync();
+        var firstServer = await SecurityTestServer.StartAsync(seeded.DatabasePath);
+        var accessToken = (await firstServer.Client.PostAsJsonAsync("api/auth/setup-owner",
+                new OwnerSetupRequest("owner", "Shop Owner", "a-strong-owner-password-123"))).IsSuccessStatusCode
+            ? (await LoginAsync(firstServer.Client, "owner", "a-strong-owner-password-123")).AccessToken
+            : throw new InvalidOperationException("Owner setup failed in idempotency workflow.");
+
+        async Task<HttpResponseMessage> SendAsync(SecurityTestServer target, string value, string key = "checkout-retry-001")
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "api/test/idempotency")
+            {
+                Content = JsonContent.Create(new IdempotencyProbeRequest(value))
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            request.Headers.Add("Idempotency-Key", key);
+            return await target.Client.SendAsync(request);
+        }
+
+        var first = await SendAsync(firstServer, "sale-one");
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var firstBody = await first.Content.ReadAsStringAsync();
+        Assert.Contains("\"calls\":1", firstBody);
+
+        var replay = await SendAsync(firstServer, "sale-one");
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Equal(firstBody, await replay.Content.ReadAsStringAsync());
+
+        var mismatch = await SendAsync(firstServer, "different-sale");
+        Assert.Equal(HttpStatusCode.Conflict, mismatch.StatusCode);
+        Assert.Contains("idempotency_conflict", await mismatch.Content.ReadAsStringAsync());
+
+        var concurrent = await Task.WhenAll(
+            SendAsync(firstServer, "sale-two", "checkout-concurrent-001"),
+            SendAsync(firstServer, "sale-two", "checkout-concurrent-001"));
+        var concurrentSuccesses = concurrent.Where(response => response.StatusCode == HttpStatusCode.OK).ToArray();
+        Assert.NotEmpty(concurrentSuccesses);
+        foreach (var response in concurrentSuccesses)
+            Assert.Contains("\"calls\":2", await response.Content.ReadAsStringAsync());
+        Assert.All(concurrent.Where(response => response.StatusCode != HttpStatusCode.OK), response =>
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode));
+        await firstServer.DisposeAsync();
+
+        var restartedServer = await SecurityTestServer.StartAsync(seeded.DatabasePath);
+        await using (restartedServer)
+        {
+            var afterRestart = await SendAsync(restartedServer, "sale-one");
+            Assert.Equal(HttpStatusCode.OK, afterRestart.StatusCode);
+            Assert.Equal(firstBody, await afterRestart.Content.ReadAsStringAsync());
+        }
+    }
+
+    private static async Task<LoginResultDto> LoginAsync(HttpClient client, string userName, string password)
+    {
+        var response = await client.PostAsJsonAsync("api/auth/login", new LoginRequest(userName, password));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<LoginResultDto>())!;
+    }
+
+    private sealed class SecurityTestServer : IAsyncDisposable
+    {
+        private readonly WebApplication _app;
+        private SecurityTestServer(WebApplication app, HttpClient client) { _app = app; Client = client; }
+        public HttpClient Client { get; }
+
+        public static async Task<SecurityTestServer> StartAsync(string databasePath)
+        {
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            var connectionString = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath,
+                ForeignKeys = true,
+                DefaultTimeout = 15,
+                Pooling = true
+            }.ToString();
+            builder.Services.AddDbContext<KiryanaDbContext>(options => options.UseSqlite(connectionString,
+                sqlite => sqlite.MigrationsAssembly(typeof(KiryanaDbContext).Assembly.FullName)));
+            builder.Services.AddScoped<INumberSequenceAllocator, NumberSequenceAllocator>();
+            builder.Services.AddScoped<ICatalogService, CatalogService>();
+            builder.Services.AddScoped<IInventoryService, InventoryService>();
+            builder.Services.AddScoped<IPartyService, PartyService>();
+            builder.Services.AddScoped<ISalesService, SalesService>();
+            builder.Services.AddScoped<IPurchasingService, PurchasingService>();
+            builder.Services.AddScoped<ICashService, CashService>();
+            builder.Services.AddScoped<IReportService, ReportService>();
+            builder.Services.AddScoped<IBackupService, BackupService>();
+            var app = builder.Build();
+            app.UseRouting();
+            app.Use(async (http, next) =>
+            {
+                try { await next(); }
+                catch (AppException exception)
+                {
+                    http.Response.StatusCode = exception.StatusCode;
+                    await http.Response.WriteAsJsonAsync(new { code = exception.Code, detail = exception.Message });
+                }
+                catch (Exception exception)
+                {
+                    Console.Error.WriteLine(exception);
+                    http.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                    await http.Response.WriteAsJsonAsync(new { detail = exception.ToString() });
+                }
+            });
+            app.UseSessionAuthorization();
+            app.UseIdempotency();
+            app.MapSecurityApi();
+            app.MapPosApi();
+            var idempotencyCalls = 0;
+            app.MapPost("/api/test/idempotency", (IdempotencyProbeRequest request) =>
+            {
+                var calls = ++idempotencyCalls;
+                return Results.Ok(new { request.Value, calls });
+            }).RequirePermission("sales.create");
+            app.MapGet("/api/test/profit", () => Results.Ok()).RequirePermission("reports.profit");
+            app.MapGet("/api/test/own-sales", () => Results.Ok()).RequirePermission("sales.view.own");
+            await app.StartAsync();
+            var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!;
+            return new SecurityTestServer(app, new HttpClient { BaseAddress = new Uri(addresses.Addresses.Single() + "/") });
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Client.Dispose();
+            await _app.StopAsync();
+            await _app.DisposeAsync();
+        }
+    }
+
+    private sealed record IdempotencyProbeRequest(string Value);
+}

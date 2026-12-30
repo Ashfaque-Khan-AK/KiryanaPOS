@@ -95,6 +95,7 @@ public sealed class User : SoftDeletableEntity
     public DateTimeOffset? LockoutEndUtc { get; set; }
     public DateTimeOffset? LastLoginAtUtc { get; set; }
     public bool MustChangePassword { get; set; }
+    public int MaximumDiscountPercent { get; set; }
 }
 
 /// <summary>A named collection of permissions assigned to users (Owner, Manager, Cashier, etc.).</summary>
@@ -132,6 +133,16 @@ public sealed class RolePermission : Entity
     public Guid PermissionId { get; set; }
     public DateTimeOffset GrantedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public Guid? GrantedByUserId { get; set; }
+}
+
+/// <summary>Per-user grant or denial layered over the user's role permissions.</summary>
+public sealed class UserPermissionOverride : Entity
+{
+    public Guid UserId { get; set; }
+    public Guid PermissionId { get; set; }
+    public bool IsGranted { get; set; }
+    public Guid? ChangedByUserId { get; set; }
+    public DateTimeOffset ChangedAtUtc { get; set; } = DateTimeOffset.UtcNow;
 }
 
 /// <summary>A refresh-token session. Only the hash of the refresh token is stored.</summary>

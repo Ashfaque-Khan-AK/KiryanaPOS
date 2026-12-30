@@ -1,0 +1,80 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:KiryanaPOS.Desktop.ViewModels"
+             xmlns:contracts="using:KiryanaPOS.Contracts.Setup"
+             xmlns:loc="using:KiryanaPOS.Desktop.Localization"
+             x:Class="KiryanaPOS.Desktop.Views.SettingsView"
+             x:DataType="vm:SettingsViewModel">
+  <ScrollViewer>
+    <StackPanel Spacing="14">
+      <TextBlock Text="{Binding PageTitle}" Classes="pageTitle" />
+      <TextBlock Text="{Binding ErrorMessage}" IsVisible="{Binding HasError}" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
+      <TextBlock Text="{Binding StatusMessage}" IsVisible="{Binding HasStatus}" Foreground="{DynamicResource SuccessBrush}" />
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <loc:LocalizedText Key="Settings.Store" Classes="sectionTitle" />
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="12" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+            <StackPanel Grid.Row="0" Grid.Column="0" Spacing="3"><loc:LocalizedText Key="Settings.StoreName" Classes="label"/><TextBox Text="{Binding StoreName}"/></StackPanel>
+            <StackPanel Grid.Row="0" Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Settings.Phone" Classes="label"/><TextBox Text="{Binding Phone}"/></StackPanel>
+            <StackPanel Grid.Row="1" Grid.Column="0" Spacing="3"><loc:LocalizedText Key="Settings.Email" Classes="label"/><TextBox Text="{Binding Email}"/></StackPanel>
+            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Settings.City" Classes="label"/><TextBox Text="{Binding City}"/></StackPanel>
+            <StackPanel Grid.Row="2" Grid.Column="0" Spacing="3"><loc:LocalizedText Key="Settings.Province" Classes="label"/><TextBox Text="{Binding Province}"/></StackPanel>
+            <StackPanel Grid.Row="2" Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Settings.Language" Classes="label"/><ComboBox ItemsSource="{Binding Languages}" SelectedItem="{Binding LanguageCode}"/></StackPanel>
+            <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Spacing="3"><loc:LocalizedText Key="Settings.Address" Classes="label"/><TextBox Text="{Binding AddressLine1}"/></StackPanel>
+            <StackPanel Grid.Row="4" Grid.ColumnSpan="2" Spacing="3"><loc:LocalizedText Key="Settings.ReceiptHeader" Classes="label"/><TextBox Text="{Binding ReceiptHeader}"/></StackPanel>
+            <StackPanel Grid.Row="5" Grid.ColumnSpan="2" Spacing="3"><loc:LocalizedText Key="Settings.ReceiptFooter" Classes="label"/><TextBox Text="{Binding ReceiptFooter}"/></StackPanel>
+          </Grid>
+          <Button Classes="primary" Command="{Binding SaveStoreCommand}" HorizontalAlignment="Right"><loc:LocalizedText Key="Settings.Save"/></Button>
+        </StackPanel>
+      </Border>
+      <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+        <Border Classes="card" Grid.Column="0">
+          <StackPanel Spacing="8"><loc:LocalizedText Key="Settings.Categories" Classes="sectionTitle"/>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+              <StackPanel Spacing="2"><loc:LocalizedText Key="Common.Code" Classes="muted"/><TextBox Text="{Binding NewCategoryCode}"/></StackPanel>
+              <StackPanel Grid.Column="1" Spacing="2"><loc:LocalizedText Key="Common.Name" Classes="muted"/><TextBox Text="{Binding NewCategoryName}"/></StackPanel>
+            </Grid>
+            <Button Classes="secondary" Command="{Binding AddCategoryCommand}" HorizontalAlignment="Left"><loc:LocalizedText Key="Settings.AddCategory"/></Button>
+            <ItemsControl ItemsSource="{Binding Categories}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="contracts:CatalogLabelDto"><TextBlock Text="{Binding Name}" Classes="muted" Margin="2,1"/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+          </StackPanel>
+        </Border>
+        <Border Classes="card" Grid.Column="1">
+          <StackPanel Spacing="8"><loc:LocalizedText Key="Settings.Brands" Classes="sectionTitle"/>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+              <StackPanel Spacing="2"><loc:LocalizedText Key="Common.Code" Classes="muted"/><TextBox Text="{Binding NewBrandCode}"/></StackPanel>
+              <StackPanel Grid.Column="1" Spacing="2"><loc:LocalizedText Key="Common.Name" Classes="muted"/><TextBox Text="{Binding NewBrandName}"/></StackPanel>
+            </Grid>
+            <Button Classes="secondary" Command="{Binding AddBrandCommand}" HorizontalAlignment="Left"><loc:LocalizedText Key="Settings.AddBrand"/></Button>
+            <ItemsControl ItemsSource="{Binding Brands}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="contracts:CatalogLabelDto"><TextBlock Text="{Binding Name}" Classes="muted" Margin="2,1"/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+          </StackPanel>
+        </Border>
+      </Grid>
+      <Border Classes="card">
+        <StackPanel Spacing="8">
+          <loc:LocalizedText Key="Settings.Backups" Classes="sectionTitle" />
+          <TextBlock Text="{Binding BackupStatus}" Classes="muted" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="primary" Command="{Binding CreateBackupCommand}"><loc:LocalizedText Key="Settings.CreateBackup" /></Button>
+            <ComboBox ItemsSource="{Binding Backups}" SelectedItem="{Binding SelectedBackup, Mode=TwoWay}" MinWidth="300">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="contracts:BackupHistoryDto">
+                  <TextBlock Text="{Binding FileName}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <Button Classes="secondary" Command="{Binding RestoreBackupCommand}" IsEnabled="{Binding SelectedBackup}">
+              <loc:LocalizedText Key="Settings.RestoreBackup" />
+            </Button>
+          </StackPanel>
+          <ItemsControl ItemsSource="{Binding Backups}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="contracts:BackupHistoryDto">
+                <TextBlock Text="{Binding FileName}" Classes="muted" Margin="2,1" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

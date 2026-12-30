@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KiryanaPOS.Contracts.Reports;
@@ -32,6 +33,8 @@ public sealed record PartyBalanceRow(
     string Name,
     string Phone,
     string BalanceText);
+
+public sealed record FinancialStatementRow(string Code, string Name, string AccountTypeText, string BalanceText);
 
 public partial class ReportsViewModel : PageViewModel
 {
@@ -96,6 +99,15 @@ public partial class ReportsViewModel : PageViewModel
 
     public ObservableCollection<PartyBalanceRow> PartyBalances { get; } = [];
 
+    public ObservableCollection<FinancialStatementRow> IncomeStatement { get; } = [];
+
+    public ObservableCollection<FinancialStatementRow> BalanceSheet { get; } = [];
+
+    [ObservableProperty] private string _statementNetIncome = "Rs 0.00";
+    [ObservableProperty] private string _statementAssets = "Rs 0.00";
+    [ObservableProperty] private string _statementLiabilities = "Rs 0.00";
+    [ObservableProperty] private string _statementEquity = "Rs 0.00";
+
     public override Task LoadAsync() => RunAsync(async () =>
     {
         if (string.IsNullOrWhiteSpace(FromDateText) || string.IsNullOrWhiteSpace(ToDateText))
@@ -113,6 +125,44 @@ public partial class ReportsViewModel : PageViewModel
 
     [RelayCommand]
     private Task RefreshAsync() => LoadAsync();
+
+    [RelayCommand]
+    private Task ExportCsvAsync() => RunAsync(async () =>
+    {
+        if (_report is null) return;
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "KiryanaPOS", "Reports");
+        Directory.CreateDirectory(root);
+        var name = $"report-{_report.FromDate}-{_report.ToDate}.csv";
+        var path = Path.Combine(root, name);
+        var csv = new StringBuilder();
+        csv.AppendLine("Section,Date or Name,Amount or Quantity,Details");
+        Add("Summary", "Sales", _report.TotalSalesPaisa.ToString(CultureInfo.InvariantCulture), "paisa");
+        Add("Summary", "Returns", _report.TotalReturnsPaisa.ToString(CultureInfo.InvariantCulture), "paisa");
+        Add("Summary", "Net revenue", _report.NetRevenuePaisa.ToString(CultureInfo.InvariantCulture), "paisa");
+        Add("Summary", "COGS", _report.TotalCogsPaisa.ToString(CultureInfo.InvariantCulture), "paisa");
+        Add("Summary", "Gross profit", _report.GrossProfitPaisa.ToString(CultureInfo.InvariantCulture), "paisa");
+        Add("Summary", "Expenses", _report.TotalExpensesPaisa.ToString(CultureInfo.InvariantCulture), "paisa");
+        Add("Summary", "Net profit", _report.NetProfitPaisa.ToString(CultureInfo.InvariantCulture), "paisa");
+        Add("Summary", "Inventory value", _report.InventoryValuePaisa.ToString(CultureInfo.InvariantCulture), "paisa");
+        Add("Summary", "Receivables", _report.ReceivablesPaisa.ToString(CultureInfo.InvariantCulture), "paisa");
+        Add("Summary", "Payables", _report.PayablesPaisa.ToString(CultureInfo.InvariantCulture), "paisa");
+        foreach (var row in _report.DailySales) Add("Daily sales", row.Date, row.SalesPaisa.ToString(CultureInfo.InvariantCulture), $"returns={row.ReturnsPaisa}; net={row.NetRevenuePaisa}; grossProfit={row.GrossProfitPaisa}");
+        foreach (var row in _report.PaymentMethods) Add("Payments", row.MethodName, row.NetPaisa.ToString(CultureInfo.InvariantCulture), $"in={row.MoneyInPaisa}; out={row.MoneyOutPaisa}");
+        foreach (var row in _report.TopProducts) Add("Top products", row.ProductName, row.RevenuePaisa.ToString(CultureInfo.InvariantCulture), $"quantityMilli={row.QuantityMilli}; unit={row.UnitName}");
+        foreach (var row in _report.TrialBalance) Add("Trial balance", row.Code, row.DebitBalancePaisa.ToString(CultureInfo.InvariantCulture), $"{row.Name}; credit={row.CreditBalancePaisa}; type={row.AccountType}");
+        foreach (var row in _report.PartyBalances) Add("Party balances", row.Name, row.BalancePaisa.ToString(CultureInfo.InvariantCulture), $"{row.PartyType}; {row.Phone}");
+        if (_report.FinancialStatements is { } statements)
+        {
+            foreach (var row in statements.IncomeStatement) Add("Income statement", row.Code, row.BalancePaisa.ToString(CultureInfo.InvariantCulture), $"{row.Name}; {row.AccountType}");
+            foreach (var row in statements.BalanceSheet) Add("Balance sheet", row.Code, row.BalancePaisa.ToString(CultureInfo.InvariantCulture), $"{row.Name}; {row.AccountType}");
+        }
+        await File.WriteAllTextAsync(path, "\uFEFF" + csv, Encoding.UTF8);
+        ShowStatusKey("Reports.Exported", path);
+
+        void Add(string section, string nameText, string amount, string details) =>
+            csv.AppendLine($"{Quote(section)},{Quote(nameText)},{Quote(amount)},{Quote(details)}");
+        static string Quote(string value) => $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+    });
 
     [RelayCommand]
     private async Task RunReportAsync()
@@ -168,6 +218,23 @@ public partial class ReportsViewModel : PageViewModel
         InventoryValue = Formatters.Money(report.InventoryValuePaisa);
         Receivables = Formatters.Money(report.ReceivablesPaisa);
         Payables = Formatters.Money(report.PayablesPaisa);
+
+        IncomeStatement.Clear();
+        BalanceSheet.Clear();
+        var statements = report.FinancialStatements;
+        if (statements is not null)
+        {
+            StatementNetIncome = Formatters.Money(statements.NetIncomePaisa);
+            StatementAssets = Formatters.Money(statements.TotalAssetsPaisa);
+            StatementLiabilities = Formatters.Money(statements.TotalLiabilitiesPaisa);
+            StatementEquity = Formatters.Money(statements.TotalEquityPaisa);
+            foreach (var item in statements.IncomeStatement)
+                IncomeStatement.Add(new FinancialStatementRow(item.Code, item.Name,
+                    Loc.GetOrRaw("AccountType." + item.AccountType, item.AccountType), Formatters.Money(item.BalancePaisa)));
+            foreach (var item in statements.BalanceSheet)
+                BalanceSheet.Add(new FinancialStatementRow(item.Code, item.Name,
+                    Loc.GetOrRaw("AccountType." + item.AccountType, item.AccountType), Formatters.Money(item.BalancePaisa)));
+        }
 
         DailySales.Clear();
         foreach (var item in report.DailySales)

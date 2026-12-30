@@ -2,9 +2,9 @@
 
 ## 1. Product scope
 
-KiryanaPOS is an offline-first point-of-sale and retail accounting application for Pakistani kiryana stores. The initial deployment is a single Windows PC; a later LAN mode lets multiple terminals use one host API. The system supports cash and credit (Udhar) sales, purchasing, sale returns, weighted-average inventory, double-entry accounting, customer/supplier ledgers, cash sessions, expenses, localized desktop screens and reports. Purchase returns, stock counts/transfers, batch/expiry workflows, authentication, printing, backup automation and cloud sync remain deferred.
+KiryanaPOS is an offline-first point-of-sale and retail accounting application for Pakistani kiryana stores. The initial deployment is a single Windows PC; a later LAN mode lets multiple terminals use one host API. The system supports cash and credit (Udhar) sales, held bills, sale returns/reversal, purchasing and purchase returns, weighted-average inventory, stock adjustments and physical counts, double-entry accounting, customer/supplier ledgers, cash sessions, expenses, localized desktop screens and reports. Authentication and two-role authorization are implemented. LAN/TLS, inter-branch stock transfers, batch/expiry workflows, printing, backup automation and cloud sync remain deferred.
 
-**Current milestone scope (delivered):** Clean Architecture solution, validated SQLite schema for 65 tables with migration and integrity triggers, integer math/costing/calculators, idempotent local baseline seed, transactional REST API for products, parties, sales, sale returns, purchases, customer/supplier payments, cash sessions and expenses, reports, and an Avalonia desktop application covering Dashboard, POS, Sales, Products, Purchases, Parties, Cash & Expenses and Reports with English/Urdu/Sindhi switching and RTL support. Automated tests cover unit math/calculators, schema/constraints/immutability/numbering, end-to-end workflows in `WorkflowTests` and documentation sync; manual UI smoke validates the desktop flows.
+**Current milestone scope (delivered):** Clean Architecture solution, validated SQLite schema for 66 tables with additive permission migration and integrity triggers, integer math/costing/calculators, idempotent baseline seed, transactional retail REST API, first-run Owner setup/login and API-enforced Owner/Cashier permissions, Owner cashier-management and store-settings UI, product package units/effective retail prices/barcodes, held bills, sale reversal, purchase returns, stock adjustments/physical counts, and the Avalonia desktop workflows with English/Urdu/Sindhi switching and RTL support. Automated tests cover unit math/calculators/localization, schema/constraints/immutability/numbering, business scenarios/workflows, HTTP security workflows and documentation sync.
 
 Status legend: **Done** (implemented and verified in this milestone), **Partial** (partly implemented or schema/math exists with workflow/UI pending), **Planned** (requirement only), **Open** (decision required).
 
@@ -16,7 +16,7 @@ Status legend: **Done** (implemented and verified in this milestone), **Partial*
 |---|---|---|---|
 | FR-ARC-01 | Use Clean Architecture with Domain, Application, Infrastructure, API, Desktop and Contracts; business logic independent of UI/database. | Done | `docs/ARCHITECTURE.md`, six source projects; Application service abstractions/calculators; Infrastructure posting services; Desktop HTTP only. |
 | FR-ARC-02 | Offline-first on a single PC with zero mandatory internet access; API is the only process accessing SQLite. | Done (single PC) / Planned (LAN) | API runs locally with default connection `App_Data/kiryana.db`; Desktop uses local HTTP API only and makes no internet calls. |
-| FR-ARC-03 | LAN mode: multiple terminals connect over HTTP to host API; DB never opened directly by terminals. | Planned | `docs/ARCHITECTURE.md` section 8; binding loopback only until auth. |
+| FR-ARC-03 | LAN mode: multiple terminals connect securely to host API; DB never opened directly by terminals. | Planned | API auth exists; TLS/device trust and LAN deployment remain deferred. |
 | FR-ARC-04 | Use .NET 10, Avalonia + MVVM, ASP.NET Core, EF Core + SQLite, Serilog, xUnit, Swagger/OpenAPI and Git. | Done | Pinned versions in `Directory.Packages.props`, `global.json`; API/Desktop applications; tests; Git. |
 | FR-ARC-05 | Zero-cost technology: only free/open-source commercially usable dependencies; document licences. | Done | `docs/LICENSES.md`; 93 packages MIT/Apache-2.0/BSD-3-Clause. |
 | FR-ARC-06 | Future PostgreSQL/cloud sync without redesigning identities, timestamps and sync conflict records. | Partial | UUIDv7, UTC ticks, RowVersion, `SyncQueue`, `SyncHistories`, `SyncConflicts` designed; no sync code. |
@@ -25,23 +25,23 @@ Status legend: **Done** (implemented and verified in this milestone), **Partial*
 
 | ID | Requirement | Status | Notes |
 |---|---|---|---|
-| FR-SEC-01 | Authenticate users with salted slow password/PIN hashes, lockout and security stamp; never store plaintext. | Planned / Open | Local mode seeds `owner` with sentinel `!local-operator-mode` and no login; hashing/auth library open (ADR-027/033). |
-| FR-SEC-02 | Role/permission-based authorization for actions such as discount, price override, returns, adjustments, viewing reports. | Partial | `owner`/`cashier` roles, permissions and grants seeded; enforcement pending (local operator mode). |
-| FR-SEC-03 | Refresh-token sessions hashed, rotatable/revocable per device/branch. | Partial | `UserSessions` schema; no auth implementation. |
-| FR-SEC-04 | Append-only audit log of security and business actions with actor, UTC time, correlation id and before/after for masters. | Partial | `AuditLogs` append-only; `PostingSupport.AddAudit` records posting/master actions; full before/after/correlation/security coverage pending. |
-| FR-SEC-05 | Store/branch scoped settings configurable without code changes. | Partial | `AppSettings` schema; `Store:Name`/`Store:BranchName`/`Store:OperatorName` config overrides and locale/timezone defaults; admin settings UI pending. |
-| FR-SEC-06 | LAN-exposed endpoints require auth and secure transport; default binding loopback only. | Planned / Open | Default `Urls` loopback; policy open. |
+| FR-SEC-01 | Authenticate users with salted slow password/PIN hashes, lockout and security stamp; never store plaintext. | Partial | PBKDF2 password hashing, one-time local Owner setup, lockout and security stamp implemented; PIN authentication remains deferred. |
+| FR-SEC-02 | Role/permission-based authorization for actions such as discount, price override, returns, adjustments, viewing reports. | Partial / implemented for current endpoints | Exactly Owner/Cashier roles, user overrides, per-cashier discount ceilings and server-side checks; quantitative limits for future modules remain. |
+| FR-SEC-03 | Refresh-token sessions hashed, rotatable/revocable per device/branch. | Partial | Opaque random bearer sessions hashed in `UserSessions`, expiry/inactivity/logout/revocation implemented; refresh rotation and device enrollment pending. |
+| FR-SEC-04 | Append-only audit log of security and business actions with actor, UTC time, correlation id and before/after for masters. | Partial | Login, logout, permission changes and cashier account actions are audited; broader before/after and correlation coverage remains. |
+| FR-SEC-05 | Store/branch scoped settings configurable without code changes. | Done (store settings) / Partial (branch settings) | Owner Settings UI/API update store profile, default language, receipt header/footer, categories and brands; `Store:Name`/`Store:BranchName` config overrides remain; branch-level administration pending. |
+| FR-SEC-06 | LAN-exposed endpoints require auth and secure transport; default binding loopback only. | Partial | Auth and API permissions implemented; default is loopback, TLS/device trust and LAN deployment remain unavailable. |
 | FR-SEC-07 | Backups verifiable and restorable; record backup history. | Planned / Open | `BackupHistories`; automation policy open. |
 
 ### 2.3 Catalog, products and pricing
 
 | ID | Requirement | Status | Notes |
 |---|---|---|---|
-| FR-CAT-01 | Maintain hierarchical categories and brands with soft deletion and unique store-scoped codes. | Partial | Seeded categories (`GEN/BEV/GRO/DAI/SNA/HOU`), categories selectable on product; category/brand CRUD/soft-delete UI pending. |
-| FR-CAT-02 | Support products with SKU, base unit, tax rate, stock/batch/expiry flags and soft deletion. | Partial | Product list/search/create/edit with SKU, base unit, sale price, tax rate, reorder, opening stock and API; soft-delete and batch/expiry UI pending (batch tracked rejected). |
-| FR-CAT-03 | Support multiple units per product with exact rational conversion to base unit; one base unit and optional defaults per product. | Done (schema/math and base unit) / Planned (multi-unit UI) | `ProductUnits`, 3 filtered unique indexes, `QuantityMath`; product save creates base unit; UI/API multi-unit management pending. |
-| FR-CAT-04 | Support multiple barcodes per product unit, one primary per unit, globally unique barcodes. | Done (schema/constraints) | `ProductBarcodes`, unique indexes; constraint tests. Barcode management UI pending. |
-| FR-CAT-05 | Support effective-dated prices by type (retail, wholesale, minimum, purchase reference) per unit. | Partial | `ProductPrices` schema; retail price create/update via product save; effective-dated/multiple price UI pending. |
+| FR-CAT-01 | Maintain hierarchical categories and brands with soft deletion and unique store-scoped codes. | Done (create/update/deactivate) / Partial (hierarchy/delete) | Seeded categories (`GEN/BEV/GRO/DAI/SNA/HOU`); Owner Settings and `/api/categories|brands` create/update/deactivate with unique codes; hierarchy and explicit soft-delete endpoint pending. |
+| FR-CAT-02 | Support products with SKU, base unit, tax rate, stock/batch/expiry flags and soft deletion. | Partial | Product list/search/create/edit/deactivate with SKU, base unit, sale price, tax rate, reorder, opening stock and API; batch/expiry workflows rejected (`batch_tracking_not_supported`). |
+| FR-CAT-03 | Support multiple units per product with exact rational conversion to base unit; one base unit and optional defaults per product. | Done (API/UI/schema) | `ProductUnits`, 3 filtered unique indexes, `QuantityMath`; Products UI/API creates package units/conversions, POS selects package units; base unit fixed 1:1. |
+| FR-CAT-04 | Support multiple barcodes per product unit, one primary per unit, globally unique barcodes. | Done (API/UI/schema) | `ProductBarcodes`, unique indexes, products UI/API barcode management, POS barcode lookup; inactive products/units rejected; constraint tests. |
+| FR-CAT-05 | Support effective-dated prices by type (retail, wholesale, minimum, purchase reference) per unit. | Done (retail effective-dated) / Partial (other price types) | `ProductPrices` schema; per-unit effective retail prices and end-dating managed through product units API/UI; wholesale/minimum/purchase-reference types remain schema-only. |
 | FR-CAT-06 | Store product images by relative path with content hash and primary image flag. | Partial | `ProductImages` schema; file management pending. |
 | FR-CAT-07 | Support batches and expiry dates for batch/expiry-tracked products. | Partial | Schema exists; workflows reject batch-tracked purchase/return lines with `batch_tracking_not_supported`. |
 | FR-CAT-08 | Support localized product names and search keywords. | Partial | `ProductTranslations` schema; desktop product search by SKU/name; translation management pending. |
@@ -50,11 +50,11 @@ Status legend: **Done** (implemented and verified in this milestone), **Partial*
 
 | ID | Requirement | Status | Notes |
 |---|---|---|---|
-| FR-INV-01 | Maintain perpetual inventory per branch/product using weighted-average cost; never allow negative stock. | Done (implemented workflows) / Partial (deferred docs) | Product opening stock, purchases, sales and sale returns update `StockBalances`/`StockMovements` with stock checks and weighted average; purchase returns/transfers/counts pending. |
-| FR-INV-02 | Every stock change creates an immutable `StockMovement` in the same transaction as the balance update. | Done (implemented workflows) | 20 append-only triggers; ORM guards; opening, purchase, sale and sale-return movements in atomic services; deferred docs must follow. |
-| FR-INV-03 | Support opening stock, increases, decreases, damage, expiry and corrections via posted adjustments. | Partial | Product create with opening stock posts `Opening` adjustment/movement/journal; dedicated adjustment API/UI for other types pending. |
-| FR-INV-04 | Support physical stock counts with variance calculation and linked adjustment on posting. | Partial | `StockCounts`/items and `StockAdjustmentId` link; workflow pending. |
-| FR-INV-05 | Support inter-branch transfers with dispatch and receipt tracking. | Partial | `StockTransfers`/items; workflow pending. |
+| FR-INV-01 | Maintain perpetual inventory per branch/product using weighted-average cost; never allow negative stock. | Done (implemented workflows) / Partial (transfers) | Product opening stock, purchases, purchase returns, sales, sale returns, adjustments and counts update `StockBalances`/`StockMovements` with stock checks and weighted average; inter-branch transfers pending. |
+| FR-INV-02 | Every stock change creates an immutable `StockMovement` in the same transaction as the balance update. | Done (implemented workflows) | 20 append-only triggers; ORM guards; opening, purchase, purchase-return, sale, sale-return, adjustment and count movements in atomic services. |
+| FR-INV-03 | Support opening stock, increases, decreases, damage, expiry and corrections via posted adjustments. | Done (implemented) | Product create with opening stock posts `Opening`; `/api/inventory/adjustments` and Inventory UI post Increase/Decrease/Damage/Expiry; count reconciliation posts Correction adjustment. |
+| FR-INV-04 | Support physical stock counts with variance calculation and linked adjustment on posting. | Done (implemented) | `/api/inventory/counts/reconcile` and Inventory UI post counts with system/counted/variance snapshots, linked adjustment, gain/loss movements and journal; zero-variance counts post no adjustment. |
+| FR-INV-05 | Support inter-branch transfers with dispatch and receipt tracking. | Planned / Partial schema | `StockTransfers`/items; dispatch/receipt workflow pending. |
 | FR-INV-06 | Costing: purchases at actual cost, issues at current average, sale returns restore original sale cost, zero stock resets average. | Done | `WeightedAverageCost` unit tests and `WorkflowTests` sale/purchase/return sequences. |
 | FR-INV-07 | Reorder level per branch/product for low-stock alerts. | Partial | Product reorder level stored; dashboard low-stock count/items; alert/notification workflow pending. |
 
@@ -62,15 +62,15 @@ Status legend: **Done** (implemented and verified in this milestone), **Partial*
 
 | ID | Requirement | Status | Notes |
 |---|---|---|---|
-| FR-SAL-01 | Fast POS sale screen supporting barcode search and item entry, offline on local API. | Partial / Done (core POS) | Desktop POS product search/add, quantity/discount edit, customer selection, tenders and receipt summary work offline via local API; hardware barcode scanning/held sales pending. |
-| FR-SAL-02 | Support multiple lines, unit selection, price override with permission, line and invoice discounts, tax. | Partial / Done (core) | Multi-line sale calculator with line/invoice discount allocation and tax; unit is product default/base; price override permission/UI pending. |
+| FR-SAL-01 | Fast POS sale screen supporting barcode search and item entry, offline on local API. | Done (keyboard-wedge/API) / Partial (hardware cert) | Desktop POS product search/add, barcode entry/lookup, held bills, quantity/discount edit, customer selection, tenders and receipt summary work offline via local API; certified hardware scanner/weigh-scale integration remains future. |
+| FR-SAL-02 | Support multiple lines, unit selection, price override with permission, line and invoice discounts, tax. | Done (unit selection/discounts/tax) / Partial (override UI) | Multi-line sale calculator with line/invoice discount allocation and tax; POS selects active product/package units; price override API permission exists but POS UI override control pending. |
 | FR-SAL-03 | Support split tenders (cash, card, bank, mobile wallet, other) via configured payment methods with change for cash. | Done | Sales API and POS support split tenders across seeded `CASH/CARD/BANK/WALLET` with cash tendered/change; blank/zero desktop tender rows ignored. |
 | FR-SAL-04 | Support customer selection, credit (Udhar) sales against credit limit, customer advance application, and walk-in cash sales. | Done | Customer selection/advance/credit, `credit_limit_exceeded`, `credit_requires_customer`, payment-less customer sales; verified in integration tests and UI smoke. |
 | FR-SAL-05 | Post COGS and inventory at weighted average; reject sale when stock insufficient. | Done | Sales service checks cumulative stock, rejects insufficient stock, posts COGS/movement/journal atomically; tested. |
-| FR-SAL-06 | Park/resume/void held carts without inventory or accounting effect. | Partial | `HeldSales`/items schema; UI/workflow pending. |
-| FR-SAL-07 | Record operator, device, cash session and immutable document number on every sale. | Partial | Seeded local `owner`, immutable sale numbering, cash session recorded for cash sale; device registration/auth/operator selection pending. |
-| FR-SAL-08 | Support sale returns/credit notes linked to original lines, restock or write-off choice, refund or customer credit, cumulative quantity limits. | Done (current policy) | Sale return API/UI: cumulative quantity limits, restock/non-restock, full external refund via `RefundMethodId` or customer credit when omitted, walk-in refund required; no split/plus-credit; batch returns rejected. |
-| FR-SAL-09 | Posted sale cannot be edited/deleted; corrections via returns/reversal with permission. | Done | Triggers and ORM guard on `Sales`/`SaleItems`; sale returns implemented; permission enforcement/auth deferred. |
+| FR-SAL-06 | Park/resume/void held carts without inventory or accounting effect. | Done | `/api/sales/holds` API and POS UI hold/resume/void; no stock/accounting posting until checkout; expiry/reuse guards; `FeatureWorkflowTests` and security workflow coverage. |
+| FR-SAL-07 | Record operator, device, cash session and immutable document number on every sale. | Partial | Authenticated operator, immutable numbering and cash session are recorded; device registration is pending. |
+| FR-SAL-08 | Support sale returns/credit notes linked to original lines, restock or write-off choice, refund or customer credit, cumulative quantity limits. | Done (current policy) | Sale return API/UI: cumulative quantity limits, restock/non-restock, full external refund via `RefundMethodId` or customer credit when omitted, walk-in refund required; no split/plus-credit; batch returns rejected. Credit-sale cash-refund policy remains open (see `KNOWN_ISSUES.md` H-1). |
+| FR-SAL-09 | Posted sale cannot be edited/deleted; corrections via returns/reversal with permission. | Done | Triggers/ORM guards on `Sales`/`SaleItems`; `/api/sales/{id}/reverse` requires `sales.cancel`, posts full return and marks sale `Reversed`; returns/reversal tested. |
 
 ### 2.6 Purchasing
 
@@ -79,7 +79,7 @@ Status legend: **Done** (implemented and verified in this milestone), **Partial*
 | FR-PUR-01 | Record supplier purchases with supplier invoice number, batch/expiry info and multiple lines; reject duplicate supplier invoice per supplier. | Partial | Purchase API/UI with supplier invoice, multiple lines, discounts/tax/tenders; duplicate returns 409/`supplier_invoice_duplicate`; batch/expiry rejected (`batch_tracking_not_supported`). |
 | FR-PUR-02 | Support purchase discounts (line/invoice), tax and immediate/credit/advance settlement. | Done | `PurchaseCalculator`, settlement formula, supplier credit/advance, split tenders; tested. |
 | FR-PUR-03 | Receipt increases inventory at actual carrying cost and blends weighted average. | Done | Purchase service posts inbound movements and blends weighted average; tested. |
-| FR-PUR-04 | Purchase returns (debit notes) reduce stock at current average, credit supplier and record purchase price variance. | Partial / Planned | Schema/rules/account `4300` exist; no API/UI/post service yet. |
+| FR-PUR-04 | Purchase returns (debit notes) reduce stock at current average, credit supplier and record purchase price variance. | Done (current credit policy) | `/api/purchases/{id}/returns` and Purchases UI post partial/full returns, cumulative quantity/stock checks, current-average inventory relief, supplier credit and `4300` variance; refunds/negotiated credits still open. |
 | FR-PUR-05 | Purchase and returns cannot be physically deleted; posted records immutable. | Done | Triggers and ORM guard; batch/return tables protected. |
 
 ### 2.7 Parties and credit
@@ -111,14 +111,14 @@ Status legend: **Done** (implemented and verified in this milestone), **Partial*
 | FR-ACC-03 | Posted journal entries/lines immutable; corrections via reversal links. | Partial | Triggers on `JournalLines`/header delete; reversal fields/indexes; reversal workflow pending. |
 | FR-ACC-04 | Customer and supplier control accounts reconcile to their subledgers, with party-tagged journal lines. | Done (implemented workflows) | Party-tagged AR/AP lines and ledgers written atomically; reconciliation asserted in workflow tests. |
 | FR-ACC-05 | Source document fields link each journal to its originating business document. | Done (implemented workflows) | Journal entries store source document type/id/number; ledger/payment links populated. |
-| FR-ACC-06 | Purchase price variance and cash over/short accounting treatment. | Partial / working defaults | Accounts `4300` Purchase Price Variance and `5200` Cash Over/Short seeded; cash variance journal implemented; purchase-return variance posting deferred pending accountant sign-off. |
+| FR-ACC-06 | Purchase price variance and cash over/short accounting treatment. | Done (working defaults) / Open sign-off | Accounts `4300` Purchase Price Variance and `5200` Cash Over/Short seeded; cash variance and purchase-return variance journals implemented/tested; final classification needs accountant sign-off. |
 
 ### 2.10 Localization, printing and receipts
 
 | ID | Requirement | Status | Notes |
 |---|---|---|---|
 | FR-LOC-01 | Support English, Urdu and Sindhi with Unicode and RTL layout; seed languages. | Done | `Languages` seed + migration test; desktop switches all implemented screens and LTR/RTL flow direction, verified with loaded data. |
-| FR-LOC-02 | No hardcoded user-facing text; all UI labels/messages come from localized resources. | Done (implemented screens) | Embedded `en/ur/sd` JSON catalogs (426 keys each, parity/referenced-key validation); XAML uses `LocalizedText`; new screens must maintain parity. |
+| FR-LOC-02 | No hardcoded user-facing text; all UI labels/messages come from localized resources. | Done (implemented screens) | Embedded `en/ur/sd` JSON catalogs (538 keys each, parity/referenced-key validation, hardcoded-placeholder scan); XAML labels use `LocalizedText`; new screens must maintain parity. |
 | FR-LOC-03 | Store-defined localization overrides and localized product names/search. | Partial | `LocalizedResources`, `ProductTranslations` schema; admin/service pending. |
 | FR-LOC-04 | Multilingual receipt templates and durable print job queue. | Partial | `ReceiptTemplates`, `PrintJobs` schema; template JSON/printing deferred. |
 | FR-LOC-05 | Print receipts/invoices with localized text, store details and tax numbers. | Planned / Partial on-screen | POS receipt summary/screen view localized; printer output/template engine pending. |
@@ -139,7 +139,7 @@ Status legend: **Done** (implemented and verified in this milestone), **Partial*
 
 | ID | Requirement | Status | Notes |
 |---|---|---|---|
-| FR-RPT-01 | Daily sales, sales by item/category, profit (sales - COGS), payment-method breakdown, discounts, returns. | Done / Partial | Dashboard KPIs + Reports overview with date filter: daily sales/returns, payment methods money in/out/net, top products (net of posted return quantities/revenue), gross profit, expenses/net profit; category breakdown/discount detail pending. |
+| FR-RPT-01 | Daily sales, sales by item/category, profit (sales - COGS), payment-method breakdown, discounts, returns. | Done / Partial | Dashboard KPIs + Reports overview with date filter: daily sales/returns, payment methods money in/out/net, top products (net of posted return quantities/revenue; invoice-discount allocation known gap), gross profit, expenses/net profit; category breakdown/discount detail pending. |
 | FR-RPT-02 | Customer/supplier statements and balances; ledger-to-control reconciliation. | Partial | Party balances shown in Reports/dashboard receivables/payables; ledger-to-control asserted in tests; printable statements pending. |
 | FR-RPT-03 | Stock valuation, low stock, slow-moving, expiry and batch reports. | Partial | Inventory value and low-stock count/items on dashboard; dedicated stock valuation/slow-moving/expiry/batch reports pending. |
 | FR-RPT-04 | Cash session/drawer report and end-of-day summary. | Done / Partial | Cash page shows open/closed session state, expected cash, movements and expenses; dedicated printable end-of-day report pending. |
@@ -150,13 +150,13 @@ Status legend: **Done** (implemented and verified in this milestone), **Partial*
 
 | ID | Requirement | Target / verification | Status |
 |---|---|---|---|
-| NFR-01 | Data integrity | All multi-table financial/inventory changes atomic; DB constraints + triggers; integration tests. | Done for implemented workflows (`WorkflowTests`, `ConstraintTests`, `ImmutabilityAndNumberingTests`); deferred workflows must add tests. |
+| NFR-01 | Data integrity | All multi-table financial/inventory changes atomic; DB constraints + triggers; integration tests. | Done for implemented workflows (`WorkflowTests`, `BusinessScenarioTests`, `FeatureWorkflowTests`, `SecurityWorkflowTests`, `ConstraintTests`, `ImmutabilityAndNumberingTests`); deferred workflows must add tests. |
 | NFR-02 | No floating point/decimal money persistence | Scan migrations/entities; unit tests for money math; integer focused UI formatters/parsers. | Done. |
 | NFR-03 | Performance | Typical checkout posting well under 1 second on a modest store PC; WAL allows concurrent reads. | Partial: implemented posting is single short immediate transaction; formal benchmark pending. |
 | NFR-04 | Offline operation | No internet required for single-PC use; local logs/files only. | Done for implemented API+desktop single-PC app. |
 | NFR-05 | Zero licence cost | Every NuGet package license recorded and permissive. | Done (`docs/LICENSES.md`, 93 packages). |
 | NFR-06 | Localization/RTL | All UI languages switch text and layout direction; no hardcoded UI text. | Done for implemented screens; future screens/receipts must maintain. |
-| NFR-07 | Security | Hashed secrets, authorization, audit, loopback default until LAN auth; no secrets in logs/Git. | Partial / Open (ADR-027/005); local sentinel mode, loopback default. |
+| NFR-07 | Security | Hashed secrets, authorization, audit, loopback default until LAN auth; no secrets in logs/Git. | Partial: local auth and API checks implemented; LAN TLS/device trust and complete audit coverage remain. |
 | NFR-08 | Maintainability | Clean boundaries, conventions, docs, tests, `.editorconfig`; build with 0 warnings. | Done: Release build 0 warnings/0 errors; docs synced. |
 | NFR-09 | Reproducibility | Pinned SDK/tool manifest/central package versions; migrations in source control. | Done. |
 | NFR-10 | Backup/recovery | Documented backup method; restore test; no data loss on crash (WAL). | Open/planned (ADR-030). |
@@ -166,28 +166,29 @@ Status legend: **Done** (implemented and verified in this milestone), **Partial*
 | Requirement area | Primary tables | Key implementation / tests |
 |---|---|---|
 | Catalog and units | `Products`, `ProductUnits`, `ProductBarcodes`, `ProductPrices`, `ProductBatches`, `ProductTranslations`, `ProductImages` | Filtered unique indexes `UX_ProductUnits_*`, `UX_ProductBarcodes_OnePrimary*`, `UX_ProductImages_OnePrimaryPerProduct`; `ConstraintTests`; `MoneyAndQuantityMathTests`; product API/UI smoke; opening stock workflow test. |
-| Inventory | `StockBalances`, `StockMovements`, adjustment/count/transfer tables | Check constraints single direction/non-negative (`ConstraintTests`); append-only/delete triggers (`ImmutabilityAndNumberingTests`); `WeightedAverageCostTests`; purchase/sale/return workflow tests. |
-| Sales/purchasing | `Sales`, `SaleItems`, `SaleReturns`, `SaleReturnItems`, `Purchases`, `PurchaseItems`, `PurchaseReturns`, `PurchaseReturnItems`, `HeldSales`, `HeldSaleItems` | Formula check constraints (`ConstraintTests`); delete triggers; sale/purchase/sale-return `WorkflowTests` including duplicate invoice, credit limit, payment-less sale, overdraw guard; purchase returns/held sales pending. |
+| Inventory | `StockBalances`, `StockMovements`, adjustment/count/transfer tables | Check constraints single direction/non-negative (`ConstraintTests`); append-only/delete triggers (`ImmutabilityAndNumberingTests`); `WeightedAverageCostTests`; purchase/sale/return/adjustment/count workflow tests; transfers pending. |
+| Sales/purchasing | `Sales`, `SaleItems`, `SaleReturns`, `SaleReturnItems`, `Purchases`, `PurchaseItems`, `PurchaseReturns`, `PurchaseReturnItems`, `HeldSales`, `HeldSaleItems` | Formula check constraints (`ConstraintTests`); delete triggers; sale/purchase/sale-return `WorkflowTests` including duplicate invoice, credit limit, payment-less sale, overdraw guard; purchase returns/held bills/reversal `FeatureWorkflowTests` and scenario coverage. |
 | Parties and finance | `Customers`, `Suppliers`, ledgers, `Payments`, `Accounts`, `JournalEntries`, `JournalLines`, cash tables, `Expenses` | Ledger/payment/journal check constraints; journal balance/control tie-out tests in `WorkflowTests`; unique open cash session; cash session/expense/overdraw tests and UI smoke. |
 | Numbering and concurrency | `NumberSequences`, audit fields, `RowVersion` | `ImmutabilityAndNumberingTests` (RowVersion concurrency, padding/period/rollback, concurrent allocation uniqueness, trigger immutability); `WorkflowTests` numbering prefixes/rollback. |
 | Reports | Transactional tables/queries | `ReportService`, `DashboardDto`/`ReportOverviewDto`; `WorkflowTests` dashboard/report totals and trial balance balance; UI smoke reports EN/UR preview. |
 | Localization | `Languages`, `LocalizedResources`, `ReceiptTemplates`, `ProductTranslations`, Desktop JSON catalogs | Migration seed/language test; `LocalizationManager`/`LocalizedText`; catalog parity/referenced-key validator; UI smoke EN/UR/SD switching with loaded data and RTL. |
-| Documentation | all docs | `SchemaTests` verifies 65 tables and 31 triggers; `DocumentationTests` verifies `DATABASE.md` documents all 65 migrated tables exactly once and `ERD.md` defines an entity block for every table. |
+| Documentation | all docs | `SchemaTests` verifies 66 tables and 31 triggers; `DocumentationTests` verifies `DATABASE.md` documents all 66 migrated tables exactly once and `ERD.md` defines an entity block for every table. |
 
 ## 5. Deferred/out-of-scope for the current milestone (explicit)
 
-- Authentication/authorization enforcement, password hashing/login, LAN/TLS binding, rate limiting/CORS and idempotency middleware.
-- Purchase returns, stock counts, inter-branch transfers, general stock adjustments beyond product opening stock, held carts and payment/expense reversal workflows.
+- LAN/TLS binding, device enrollment, network rate limiting and idempotency middleware.
+- Inter-branch stock transfers, payment/expense reversal workflows, supplier cash refunds on purchase returns, and negotiated purchase-return credits.
 - Batch/expiry tracking/allocation (rejected with `batch_tracking_not_supported`).
 - Printer integration, receipt template renderer/designer, bundled Urdu/Sindhi fonts and durable print job processing.
 - Cloud sync/PostgreSQL implementation, backup/restore service, data import/export.
-- Full store/admin settings UI (categories/brands/units/accounts/period management) and product translation/image/barcode management screens.
-- Full financial statements (balance sheet/P&L statements), dedicated stock/slow-moving/expiry reports and printable customer/supplier statements.
+- Remaining admin/accounting screens: account/period management, hierarchy/soft-delete management, product translations/images, wholesale/minimum/purchase-reference price management and POS price-override UI.
+- Full financial statements (balance sheet/P&L statements), dedicated stock/slow-moving/expiry reports, printable customer/supplier statements and invoice-discount allocation in top-product revenue.
+- Credit-sale cash-refund policy (currently API allows external refund of full return even when unpaid credit remains).
 
 ## 6. Definition of done for deferred milestones
 
-1. Authentication/authorization endpoints, password hashing, refresh-token flow and transition from local `owner` sentinel mode are implemented with tests; API remains loopback by default until LAN/TLS policy is explicitly enabled and tested.
-2. Deferred workflows (purchase returns, stock adjustments/counts/transfers, payment/expense reversals, batch/expiry if approved) post inside `BEGIN IMMEDIATE` with atomic journals, stock movements, ledgers, cash rows, audit entries, idempotency and RowVersion handling plus integration tests.
+1. Authentication/authorization, password hashing and transition from setup-pending Owner seed are implemented and tested; API remains loopback until LAN/TLS/device policy is explicitly implemented and tested.
+2. Deferred workflows (inter-branch transfers, payment/expense reversals, supplier purchase-return refunds, batch/expiry if approved) post inside `BEGIN IMMEDIATE` with atomic journals, stock movements, ledgers, cash rows, audit entries, idempotency and RowVersion handling plus integration tests.
 3. `BUSINESS_RULES.md` section 18 tests pass for every implemented/deferred workflow, including ledger/control tie-outs, rollback atomicity, overdraw guards and concurrency.
-4. Open accounting/tax/product decisions (ADR-020/021/027/028/029/030/031) needed for deferred work are resolved and recorded in `DECISIONS.md`.
+4. Open accounting/tax/product decisions (ADR-020/021/027/028/029/030/031/035) needed for deferred work are resolved and recorded in `DECISIONS.md`.
 5. Backup/restore, receipt printing and LAN deployment policies are implemented, documented and tested before production use; a product owner/accountant sign-off checklist is recorded.

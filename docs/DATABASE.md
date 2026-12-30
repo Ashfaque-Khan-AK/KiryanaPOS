@@ -1,11 +1,11 @@
 # KiryanaPOS Database Design
 
-**Schema version:** initial migration `20261229112740_InitialCreate`
+**Schema version:** `20261230150000_AddCashierDiscountLimit` (adds the per-user discount ceiling to the 66-table schema)
 **Engine:** SQLite (WAL mode), accessed only by the host API process through EF Core 10
 **Database file (default):** `App_Data/kiryana.db`
-**Application tables:** 65 (plus EF Core's `__EFMigrationsHistory` and `__EFMigrationsLock` infrastructure tables)
+**Application tables:** 66 (plus EF Core's `__EFMigrationsHistory` and `__EFMigrationsLock` infrastructure tables)
 
-This document is the authoritative field-level reference for the initial schema. `ERD.md` shows relationships, `BUSINESS_RULES.md` defines posting behaviour, and `DECISIONS.md` records why the model looks like this.
+This document is the authoritative field-level reference for the current schema. `ERD.md` shows relationships, `BUSINESS_RULES.md` defines posting behaviour, and `DECISIONS.md` records why the model looks like this.
 
 ## 1. Conventions
 
@@ -48,7 +48,7 @@ A few tables use `Entity` and add their own timestamp/version columns (stock bal
 
 ## 2. Table catalog by module
 
-Totals: **Core 13, Catalog 10, Inventory 8, Sales 6, Purchasing 4, Parties 4, Finance 11, System 9 = 65.**
+Totals: **Core 14, Catalog 10, Inventory 8, Sales 6, Purchasing 4, Parties 4, Finance 11, System 9 = 66.**
 
 ### 2.1 Core and identity (13 tables)
 
@@ -80,7 +80,7 @@ Totals: **Core 13, Catalog 10, Inventory 8, Sales 6, Purchasing 4, Parties 4, Fi
 
 ### `Users`
 **Base:** `SoftDeletableEntity` — POS operator/account.
-**Columns:** `StoreId` Guid, `HomeBranchId` Guid?, `UserName` string, `NormalizedUserName` string, `FullName` string, `Email` string?, `Phone` string?, `PasswordHash` string, `PinHash` string?, `SecurityStamp` Guid, `IsActive` bool, `IsLocked` bool, `FailedAccessCount` int, `LockoutEndUtc` DateTimeOffset?, `LastLoginAtUtc` DateTimeOffset?, `MustChangePassword` bool.
+**Columns:** `StoreId` Guid, `HomeBranchId` Guid?, `UserName` string, `NormalizedUserName` string, `FullName` string, `Email` string?, `Phone` string?, `PasswordHash` string, `PinHash` string?, `SecurityStamp` Guid, `IsActive` bool, `IsLocked` bool, `FailedAccessCount` int, `LockoutEndUtc` DateTimeOffset?, `LastLoginAtUtc` DateTimeOffset?, `MustChangePassword` bool, `MaximumDiscountPercent` int (0–100; 0 disables cashier discounts).
 **Keys/indexes:** unique `(StoreId, NormalizedUserName)`; index `(StoreId, IsActive, IsDeleted)`; `HomeBranchId` FK.
 **Security note:** only hashes are stored, never plaintext passwords/PINs. Hash algorithm is an open decision (see `DECISIONS.md`).
 
@@ -104,8 +104,13 @@ Totals: **Core 13, Catalog 10, Inventory 8, Sales 6, Purchasing 4, Parties 4, Fi
 **Columns:** `RoleId` Guid, `PermissionId` Guid, `GrantedAtUtc` DateTimeOffset, `GrantedByUserId` Guid?.
 **Keys/indexes:** unique `(RoleId, PermissionId)`.
 
+### `UserPermissionOverrides`
+**Base:** `Entity` — Owner-configured permission change for one user, layered over role grants.
+**Columns:** `UserId` Guid, `PermissionId` Guid, `IsGranted` bool, `ChangedByUserId` Guid?, `ChangedAtUtc` DateTimeOffset.
+**Keys/indexes:** unique `(UserId, PermissionId)`; indexes on `PermissionId` and `ChangedByUserId`.
+
 ### `UserSessions`
-**Base:** `Entity` + explicit `RowVersion` — refresh-token session; only the refresh token hash is stored.
+**Base:** `Entity` + explicit `RowVersion` — opaque bearer session; only the random bearer token hash is stored.
 **Columns:** `UserId` Guid, `BranchId` Guid?, `DeviceRegistrationId` Guid?, `RefreshTokenHash` string (unique), `TokenFamilyId` Guid, `IssuedAtUtc` DateTimeOffset, `ExpiresAtUtc` DateTimeOffset, `LastUsedAtUtc` DateTimeOffset?, `RevokedAtUtc` DateTimeOffset?, `RevokedReason` string?, `IpAddress` string?, `UserAgent` string?, `RowVersion` long.
 **Keys/indexes:** unique `RefreshTokenHash`; index on `TokenFamilyId`; index `(UserId, ExpiresAtUtc)`; index on `ExpiresAtUtc`.
 **Checks:** `ExpiresAtUtc > IssuedAtUtc`.
@@ -603,17 +608,17 @@ The EF Core `SaveChanges` pipeline additionally rejects `Deleted` state for `Sal
 
 ## 7. Migration, seeding and verification
 
-- Migration file: `src/KiryanaPOS.Infrastructure/Persistence/Migrations/20261229112740_InitialCreate.cs` with model snapshot. To add a schema change, edit Domain/Infrastructure, then run `dotnet ef migrations add <Name> --project src/KiryanaPOS.Infrastructure --startup-project src/KiryanaPOS.Infrastructure --output-dir Persistence/Migrations`; never edit applied migrations.
-- Seed data in the migration inserts the three `Languages` rows. On first startup after migration, the idempotent `StoreSetupSeeder` (called by `DatabaseInitializer`) creates the local baseline: store `MAIN` (configurable via `Store:Name`), branch `MAIN` (configurable via `Store:BranchName`), local `owner` operator (`Store:OperatorName`) with sentinel password `!local-operator-mode` and no login, `owner`/`cashier` roles and permissions, system accounts `1000`-`6400` (`4300` Purchase Price Variance, `5200` Cash Over/Short, clearing accounts `1010` card, `1020` bank, `1030` wallet, `1090` other), units `PC/KG/GM/LTR/ML/DOZEN`, categories `GEN/BEV/GRO/DAI/SNA/HOU`, payment methods `CASH/CARD/BANK/WALLET`, expense categories `RENT/UTIL/SAL/TRANS/OTHER`, open fiscal period `FY{year}`, a `MAIN` cash register and an initial open zero-float cash session `CS-{year}-000001`. Seeding is idempotent and must not overwrite existing store data. Number sequences are created lazily by `NumberSequenceAllocator` on first use with yearly reset, default padding 6 and document-type prefixes `INV-/SR-/PUR-/PR-/ADJ-/SC-/TR-/PAY-/EXP-/JV-/CS-`.
+- Migration files: `20261229112740_InitialCreate.cs` (schema and 31 integrity triggers), `20261230035823_AddUserPermissionOverrides.cs`, `20261230085134_AddReversalReportingAndTransfers.cs`, and `20261230150000_AddCashierDiscountLimit.cs`, with model snapshot. To add a schema change, edit Domain/Infrastructure, then run `dotnet ef migrations add <Name> --project src/KiryanaPOS.Infrastructure --startup-project src/KiryanaPOS.Infrastructure --output-dir Persistence/Migrations`; never edit applied migrations.
+- Seed data in the migration inserts the three `Languages` rows. On first startup after migration, the idempotent `StoreSetupSeeder` (called by `DatabaseInitializer`) creates the local baseline: store `MAIN` (configurable via `Store:Name`), branch `MAIN` (configurable via `Store:BranchName`), a setup-pending Owner identity, exactly `Owner` and `Cashier` roles and the permission catalog, system accounts `1000`-`6400` (`4300` Purchase Price Variance, `5200` Cash Over/Short, clearing accounts `1010` card, `1020` bank, `1030` wallet, `1090` other), units `PC/KG/GM/LTR/ML/DOZEN`, categories `GEN/BEV/GRO/DAI/SNA/HOU`, payment methods `CASH/CARD/BANK/WALLET`, expense categories `RENT/UTIL/SAL/TRANS/OTHER`, open fiscal period `FY{year}`, a `MAIN` cash register and an initial open zero-float cash session `CS-{year}-000001`. The Owner chooses credentials during local first-run setup; no default password is stored. Existing stores receive missing permission definitions/grants idempotently without overwriting store data. Number sequences are created lazily by `NumberSequenceAllocator` on first use with yearly reset, default padding 6 and document-type prefixes `INV-/SR-/PUR-/PR-/ADJ-/SC-/TR-/PAY-/EXP-/JV-/CS-`.
 - `DatabaseInitializer` applies pending migrations at API startup when `Database:ApplyMigrationsOnStartup` is true (default), sets WAL/synchronous settings and runs the baseline seeder. Integration tests in `tests/KiryanaPOS.IntegrationTests` run the same initializer/migration against a fresh file-backed SQLite database per test.
 - Backup policy, retention and encryption-at-rest are not yet implemented. The future backup flow should use SQLite's online backup API or `VACUUM INTO` while WAL is enabled, record a `BackupHistories` row with SHA-256, and restore only after integrity checks. See `DECISIONS.md` for open items.
 
 ## 8. Known gaps and decisions not yet encoded
 
-1. **Final chart of accounts and tax accounts** - working system accounts `1000`-`6400` are seeded, including `4300` Purchase Price Variance and `5200` Cash Over/Short; final codes/classification and VAT/tax accounts still need store/accountant sign-off. Local `owner` is seeded with sentinel password `!local-operator-mode` and no login; onboarding user management is future.
+1. **Final chart of accounts and tax accounts** - working system accounts `1000`-`6400` are seeded, including `4300` Purchase Price Variance and `5200` Cash Over/Short; final codes/classification and VAT/tax accounts still need store/accountant sign-off.
 2. **Tax scope** - per-product `TaxRateBasisPoints` exists (0-10000 bp) and line tax is computed per line on discounted net amounts. Implemented working default is tax-exclusive retail pricing and non-recoverable purchase tax capitalized into inventory carrying cost; whether prices are tax-inclusive or tax is recoverable remains open. Confirm with the store's tax registration.
-3. **Purchase returns and deferred inventory documents** - purchase-return, stock count/transfer and general stock-adjustment tables exist and `4300` variance account is seeded, but purchase returns, dedicated adjustment/count/transfer workflows, payment/expense reversals and batch tracking are not implemented in this milestone. Product creation with opening stock does post an opening adjustment. See `DECISIONS.md`/`BUSINESS_RULES.md`.
-4. **Password/PIN hashing library** - `PasswordHash`/`PinHash` are text; no hashing implementation is committed yet. Must use a free/open-source library or ASP.NET Core `PasswordHasher<T>`/PBKDF2 (no paid identity service).
+3. **Deferred inventory and reversal documents** - purchase returns, manual stock adjustments (increase/decrease/damage/expiry) and physical stock count reconciliation are implemented and tested against the existing tables (`4300` variance account used). Inter-branch transfers, payment/expense reversal endpoints, supplier refund payments on purchase returns and batch/expiry allocation are not implemented yet. See `DECISIONS.md`/`BUSINESS_RULES.md`.
+4. **Password/PIN hashing** - password hashing uses ASP.NET Core Identity `PasswordHasher<User>` (PBKDF2) with no plaintext or universal password. PIN login/hashing remains deferred.
 5. **Sync tables** are designed but unused until the cloud-sync milestone; PostgreSQL schema translation and conflict handling are future work.
 6. **Reporting views/materialized summaries** are intentionally absent from the first migration; report queries are implemented in `ReportService` against transactional tables as needed rather than speculative denormalization.
-7. **No triggers enforce `SaleReturn` cumulative quantity limits, journal-line sum equals journal header totals, or stock balance recomputation** - these are enforced by transactional application services and covered by `WorkflowTests` (cumulative return quantity, journal balance/trial balance, stock/weighted-average calculations). The database continues to enforce local/unambiguous constraints; future workflows must add corresponding tests.
+7. **No triggers enforce `SaleReturn`/`PurchaseReturn` cumulative quantity limits, journal-line sum equals journal header totals, or stock balance recomputation** - these are enforced by transactional application services and covered by `WorkflowTests`, `BusinessScenarioTests` and `FeatureWorkflowTests` (cumulative return quantity, duplicate-line stock rollback, journal balance/trial balance, stock/weighted-average calculations). The database continues to enforce local/unambiguous constraints; future workflows must add corresponding tests.

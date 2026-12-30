@@ -29,8 +29,8 @@ public sealed class WorkflowTests
         Assert.Equal(1, await db.Branches.CountAsync());
         Assert.Equal(1, await db.Users.CountAsync());
         Assert.Equal(2, await db.Roles.CountAsync());
-        Assert.Equal(8, await db.Permissions.CountAsync());
-        Assert.Equal(23, await db.Accounts.CountAsync());
+        Assert.Equal(49, await db.Permissions.CountAsync());
+        Assert.Equal(24, await db.Accounts.CountAsync());
         Assert.Equal(6, await db.Units.CountAsync());
         Assert.Equal(6, await db.Categories.CountAsync());
         Assert.Equal(4, await db.PaymentMethods.CountAsync());
@@ -446,7 +446,9 @@ public sealed class WorkflowTests
         await using (var db = host.CreateContext())
         {
             Assert.Equal(2, await db.CashSessions.CountAsync());
-            Assert.Equal(1, await db.JournalEntries.CountAsync(item => item.SourceDocumentType == DocumentType.CashSession));
+            Assert.Equal(2, await db.JournalEntries.CountAsync(item => item.SourceDocumentType == DocumentType.CashSession));
+            Assert.Equal(4_500, await DebitBalanceAsync(db, "1000"));
+            Assert.Equal(-1_000, await DebitBalanceAsync(db, "3000"));
             await AssertJournalsBalancedAsync(db);
         }
     }
@@ -549,6 +551,12 @@ public sealed class WorkflowTests
         Assert.Equal(3, report.DailySales.Count);
         Assert.Equal(130_000, report.TrialBalance.Sum(row => row.DebitBalancePaisa));
         Assert.Equal(130_000, report.TrialBalance.Sum(row => row.CreditBalancePaisa));
+        var statements = Assert.IsType<KiryanaPOS.Contracts.Reports.FinancialStatementsDto>(report.FinancialStatements);
+        Assert.Equal(15_000, statements.TotalIncomePaisa);
+        Assert.Equal(10_500, statements.TotalExpensesPaisa);
+        Assert.Equal(4_500, statements.NetIncomePaisa);
+        Assert.Equal(104_500, statements.TotalAssetsPaisa);
+        Assert.Equal(statements.TotalAssetsPaisa, statements.TotalLiabilitiesPaisa + statements.TotalEquityPaisa);
         var cashSummary = Assert.Single(report.PaymentMethods);
         Assert.Equal("Cash", cashSummary.MethodName);
         Assert.Equal(30_000, cashSummary.MoneyInPaisa);
@@ -560,6 +568,29 @@ public sealed class WorkflowTests
         Assert.Equal(15_000, todayRow.ReturnsPaisa);
         Assert.Equal(15_000, todayRow.NetRevenuePaisa);
         Assert.Equal(5_000, todayRow.GrossProfitPaisa);
+    }
+
+    [Fact]
+    public async Task Discounted_sale_and_partial_return_reconcile_in_top_product_report()
+    {
+        await using var host = await PosTestHost.CreateAsync();
+        var bootstrap = await host.CatalogAsync(service => service.GetBootstrapAsync());
+        var date = DateOnly.ParseExact(bootstrap.Store.BusinessDate, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var cash = bootstrap.PaymentMethods.Single(method => method.Code == "CASH");
+        var product = await CreateProductAsync(host, bootstrap, "REPORT-DISCOUNT", 15_000, 5_000, 10_000);
+        var sale = await host.SalesAsync(service => service.CreateSaleAsync(new CreateSaleRequest(null,
+            [new SaleLineRequest(product.Id, null, 2_000, null, 0)], 3_000,
+            [new TenderRequest(cash.Id, 27_000, null, null)], null)));
+        Assert.Equal(27_000, sale.GrandTotalPaisa);
+        var returned = await host.SalesAsync(service => service.CreateSaleReturnAsync(new CreateSaleReturnRequest(
+            sale.Id, [new SaleReturnLineRequest(sale.Items.Single().Id, 1_000, true)], "Partial discounted return", cash.Id, null, null)));
+        Assert.Equal(13_500, returned.GrandTotalPaisa);
+
+        var report = await host.ReportsAsync(service => service.GetReportAsync(date, date));
+        Assert.Equal(13_500, report.NetRevenuePaisa);
+        var topProduct = Assert.Single(report.TopProducts);
+        Assert.Equal(1_000, topProduct.QuantityMilli);
+        Assert.Equal(13_500, topProduct.RevenuePaisa);
     }
 
     private static async Task<SaveProductResultDto> CreateProductAsync(
