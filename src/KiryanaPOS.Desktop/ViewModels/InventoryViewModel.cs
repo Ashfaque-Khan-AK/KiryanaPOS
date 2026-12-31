@@ -8,6 +8,16 @@ namespace KiryanaPOS.Desktop.ViewModels;
 
 public sealed record InventoryAdjustmentTypeOption(string Code, string Label);
 public sealed record StockMovementRow(string ProductName, string MovementType, string QuantityText, string BalanceText, string CostText, string DocumentNumber);
+public sealed record StockTransferRow(
+    Guid Id,
+    string DocumentNumber,
+    string DateText,
+    string RouteText,
+    string ItemsText,
+    string CostText,
+    string StatusText,
+    bool CanDispatch,
+    bool CanReceive);
 
 public sealed partial class StockCountDraftRow : ObservableObject
 {
@@ -31,6 +41,9 @@ public partial class InventoryViewModel : PageViewModel
     public ObservableCollection<InventoryAdjustmentTypeOption> AdjustmentTypes { get; } = [];
     public ObservableCollection<StockMovementRow> Movements { get; } = [];
     public ObservableCollection<StockCountDraftRow> CountLines { get; } = [];
+    public ObservableCollection<BranchOptionDto> TransferBranches { get; } = [];
+    public ObservableCollection<StockTransferRow> Transfers { get; } = [];
+    private Guid _currentBranchId;
 
     [ObservableProperty] private ProductDto? _selectedProduct;
     partial void OnSelectedProductChanged(ProductDto? value) => _ = ReloadMovementsAsync();
@@ -41,17 +54,40 @@ public partial class InventoryViewModel : PageViewModel
     [ObservableProperty] private string _notes = string.Empty;
     [ObservableProperty] private string _countedQuantity = string.Empty;
     [ObservableProperty] private string _countDescription = string.Empty;
+    [ObservableProperty] private BranchOptionDto? _selectedDestinationBranch;
+    [ObservableProperty] private ProductDto? _selectedTransferProduct;
+    [ObservableProperty] private string _transferQuantity = string.Empty;
+    [ObservableProperty] private string _transferNotes = string.Empty;
+    [ObservableProperty] private bool _hasTransfers;
+    [ObservableProperty] private StockTransferRow? _selectedTransfer;
+
+    partial void OnSelectedTransferChanged(StockTransferRow? value)
+    {
+        OnPropertyChanged(nameof(CanDispatchSelectedTransfer));
+        OnPropertyChanged(nameof(CanReceiveSelectedTransfer));
+    }
+
+    public bool CanDispatchSelectedTransfer => SelectedTransfer?.CanDispatch == true;
+    public bool CanReceiveSelectedTransfer => SelectedTransfer?.CanReceive == true;
 
     public override Task LoadAsync() => RunAsync(async () =>
     {
-        var products = await Api.GetProductsAsync();
-        Products.Clear(); foreach (var product in products.Where(item => item.IsStockTracked && item.IsActive)) Products.Add(product);
-        CountLines.Clear(); foreach (var product in Products) CountLines.Add(new StockCountDraftRow(product));
+        var bootstrap = await Api.GetBootstrapAsync();
+        _currentBranchId = bootstrap.Store.BranchId;
+        await ReloadProductsAsync();
         AdjustmentTypes.Clear();
         foreach (var code in new[] { "Increase", "Decrease", "Damage", "Expiry" })
             AdjustmentTypes.Add(new InventoryAdjustmentTypeOption(code, AdjustmentTypeLabel(code)));
         SelectedAdjustmentType ??= AdjustmentTypes.FirstOrDefault();
+        var branches = await Api.GetTransferBranchesAsync();
+        var destinationId = SelectedDestinationBranch?.Id;
+        TransferBranches.Clear();
+        foreach (var branch in branches.Where(item => item.Id != _currentBranchId))
+            TransferBranches.Add(branch);
+        SelectedDestinationBranch = TransferBranches.FirstOrDefault(item => item.Id == destinationId)
+            ?? TransferBranches.FirstOrDefault();
         await ReloadMovementsAsync();
+        await ReloadTransfersAsync();
     });
 
     [RelayCommand]
@@ -76,8 +112,7 @@ public partial class InventoryViewModel : PageViewModel
             Reason, [new StockAdjustmentLineRequest(productId, quantity, cost, Notes)], Notes));
         ShowStatusKey("Inventory.AdjustmentSaved", result.DocumentNumber);
         Quantity = string.Empty; UnitCost = string.Empty; Reason = string.Empty; Notes = string.Empty;
-        var fresh = await Api.GetProductsAsync();
-        Products.Clear(); foreach (var product in fresh.Where(item => item.IsStockTracked && item.IsActive)) Products.Add(product);
+        await ReloadProductsAsync();
         SelectedProduct = Products.FirstOrDefault(item => item.Id == productId);
         await ReloadMovementsAsync();
         NotifyDataChanged();
@@ -107,12 +142,102 @@ public partial class InventoryViewModel : PageViewModel
             lines));
         ShowStatusKey("Inventory.CountSaved", result.DocumentNumber, result.VarianceCount);
         CountedQuantity = string.Empty; CountDescription = string.Empty;
-        var fresh = await Api.GetProductsAsync();
-        Products.Clear(); foreach (var product in fresh.Where(item => item.IsStockTracked && item.IsActive)) Products.Add(product);
-        CountLines.Clear(); foreach (var product in Products) CountLines.Add(new StockCountDraftRow(product));
+        await ReloadProductsAsync();
         await ReloadMovementsAsync();
         NotifyDataChanged();
     });
+
+    [RelayCommand]
+    private Task CreateTransferAsync() => RunAsync(async () =>
+    {
+        if (SelectedDestinationBranch is null || SelectedTransferProduct is null
+            || !Formatters.TryParseQuantity(TransferQuantity, out var quantity) || quantity <= 0)
+        {
+            ShowErrorKey("Inventory.TransferInvalid");
+            return;
+        }
+
+        var result = await Api.CreateStockTransferAsync(new CreateStockTransferRequest(
+            SelectedDestinationBranch.Id,
+            [new StockTransferLineRequest(SelectedTransferProduct.Id, quantity)],
+            string.IsNullOrWhiteSpace(TransferNotes) ? null : TransferNotes.Trim()));
+        TransferQuantity = string.Empty;
+        TransferNotes = string.Empty;
+        await ReloadTransfersAsync();
+        ShowStatusKey("Inventory.TransferCreated", result.DocumentNumber);
+        NotifyDataChanged();
+    });
+
+    [RelayCommand]
+    private Task DispatchTransferAsync() => RunAsync(async () =>
+    {
+        if (SelectedTransfer is not { CanDispatch: true } selected)
+        {
+            return;
+        }
+
+        var result = await Api.DispatchStockTransferAsync(selected.Id);
+        await ReloadProductsAsync();
+        await ReloadMovementsAsync();
+        await ReloadTransfersAsync();
+        ShowStatusKey("Inventory.TransferDispatched", result.DocumentNumber);
+        NotifyDataChanged();
+    });
+
+    [RelayCommand]
+    private Task ReceiveTransferAsync() => RunAsync(async () =>
+    {
+        if (SelectedTransfer is not { CanReceive: true } selected)
+        {
+            return;
+        }
+
+        var result = await Api.ReceiveStockTransferAsync(selected.Id);
+        await ReloadProductsAsync();
+        await ReloadMovementsAsync();
+        await ReloadTransfersAsync();
+        ShowStatusKey("Inventory.TransferReceived", result.DocumentNumber);
+        NotifyDataChanged();
+    });
+
+    private async Task ReloadProductsAsync()
+    {
+        var productId = SelectedProduct?.Id;
+        var transferProductId = SelectedTransferProduct?.Id;
+        var products = await Api.GetProductsAsync();
+        Products.Clear();
+        foreach (var product in products.Where(item => item.IsStockTracked && item.IsActive)) Products.Add(product);
+        CountLines.Clear();
+        foreach (var product in Products) CountLines.Add(new StockCountDraftRow(product));
+        SelectedProduct = Products.FirstOrDefault(item => item.Id == productId);
+        SelectedTransferProduct = Products.FirstOrDefault(item => item.Id == transferProductId)
+            ?? Products.FirstOrDefault();
+    }
+
+    private async Task ReloadTransfersAsync()
+    {
+        var selectedId = SelectedTransfer?.Id;
+        var transfers = await Api.GetStockTransfersAsync();
+        Transfers.Clear();
+        foreach (var item in transfers)
+        {
+            var itemText = string.Join(", ", item.Items.Select(line =>
+                $"{Formatters.QuantityWithUnit(line.QuantityMilli, line.UnitName)} {line.ProductName}"));
+            Transfers.Add(new StockTransferRow(
+                item.Id,
+                item.DocumentNumber,
+                Formatters.DateTime(item.TransferDateUtc),
+                $"{item.FromBranchName} -> {item.ToBranchName}",
+                itemText,
+                Formatters.Money(item.Items.Sum(line => line.TotalCostPaisa)),
+                DisplayText.Status(item.Status),
+                string.Equals(item.Status, "Draft", StringComparison.OrdinalIgnoreCase) && item.FromBranchId == _currentBranchId,
+                string.Equals(item.Status, "InTransit", StringComparison.OrdinalIgnoreCase) && item.ToBranchId == _currentBranchId));
+        }
+
+        SelectedTransfer = Transfers.FirstOrDefault(item => item.Id == selectedId);
+        HasTransfers = Transfers.Count > 0;
+    }
 
     private async Task ReloadMovementsAsync()
     {
@@ -153,6 +278,7 @@ public partial class InventoryViewModel : PageViewModel
         "Expiry" => Loc.Get("Inventory.Movement.Expiry"),
         "TransferOut" => Loc.Get("Inventory.Movement.TransferOut"),
         "TransferIn" => Loc.Get("Inventory.Movement.TransferIn"),
+        "PurchaseReturnReversal" => Loc.Get("Inventory.Movement.PurchaseReturnReversal"),
         "StockCountGain" => Loc.Get("Inventory.Movement.StockCountGain"),
         "StockCountLoss" => Loc.Get("Inventory.Movement.StockCountLoss"),
         _ => code

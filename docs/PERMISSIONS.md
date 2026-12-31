@@ -2,7 +2,7 @@
 
 ## Default roles
 
-Only two roles are seeded: **Owner** and **Cashier**. Existing installations are upgraded idempotently to the current permission catalog without deleting business data or creating additional roles.
+Only two roles are seeded: **Owner** and **Cashier**. Existing installations are upgraded idempotently to the current permission catalog (49 permissions, 24 system accounts) without deleting business data or creating additional roles.
 
 Owner can perform all operations. Cashier starts with these grants:
 
@@ -14,9 +14,11 @@ Owner can perform all operations. Cashier starts with these grants:
 - `cash.session.open`
 - `cash.session.close`
 
-Cashiers do not start with sale return/reversal, purchase, purchase return, supplier payment, discount, price override, credit sale, inventory adjustment, profit report, backup or user-management grants. Owners may grant individual overrides.
+Cashiers do not start with sale return/reversal, purchase, purchase return, supplier payment, discount, price override, credit sale, inventory adjustment/transfer, profit report, backup, reversal-management or user-management grants. Owners may grant individual overrides.
 
 Additional sensitive permissions separate viewing customer/supplier balances (`customers.balance.view`, `suppliers.balance.view`), purchase costs (`purchases.cost.view`), inventory costs and valuation (`inventory.cost.view`), party reports (`reports.parties`) and profit reports (`reports.profit`). The aggregate report endpoints require the sensitive permissions for every data category they return.
+
+Correction and multi-branch workflows have dedicated permissions: `payments.reverse`, `expenses.reverse`, `purchases.return.reverse` and `inventory.transfer`. Backup creation/listing/restore requires `backup.manage`.
 
 ## Permission evaluation
 
@@ -37,4 +39,4 @@ The desktop's **Users & permissions** page is visible to Owner accounts only. Th
 
 ## Current operational boundaries
 
-Current implemented permission-covered workflows include POS/cashier operations, held bills, sale returns/reversals, product/catalog settings, purchases and purchase returns, inventory adjustments/counts, cash sessions/expenses, reports, users and store settings. Permission codes for still-deferred areas (for example `backup.manage` and `sales.receipt.reprint`) exist in the catalog but do not imply those workflows are complete. Negative-stock authorization remains unavailable; stock posting rejects insufficient quantities.
+Implemented permission-covered workflows include POS/cashier operations, held bills, sale returns/reversals, product/catalog settings, purchases, purchase returns and reversals, supplier refunds, inventory adjustments/counts/transfers, cash sessions/expenses and expense reversal, standalone payment reversal, reports, backup/restore, users and store settings. `sales.receipt.reprint` remains in the catalog for future durable reprint workflow and does not imply the deferred printing queue is complete. Negative-stock authorization remains unavailable; stock posting rejects insufficient quantities.

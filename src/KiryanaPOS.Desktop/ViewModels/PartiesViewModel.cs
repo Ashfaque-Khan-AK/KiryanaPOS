@@ -18,11 +18,23 @@ public sealed record PartyRow(
     string CreditLimitText,
     bool IsActive);
 
+public sealed record PartyPaymentRow(
+    Guid Id,
+    string DocumentNumber,
+    string DateText,
+    string PurposeText,
+    string DirectionText,
+    string AmountText,
+    string ReferenceText,
+    string StatusText,
+    bool CanReverse);
+
 public partial class PartySectionViewModel : OperationViewModel
 {
     private readonly bool _isCustomer;
     private IReadOnlyList<CustomerDto> _customers = [];
     private IReadOnlyList<SupplierDto> _suppliers = [];
+    private IReadOnlyList<PaymentListItemDto> _payments = [];
     private Guid? _editingId;
     private bool _suppressSelection;
 
@@ -36,6 +48,8 @@ public partial class PartySectionViewModel : OperationViewModel
     public ObservableCollection<PartyRow> Parties { get; } = [];
 
     public ObservableCollection<PaymentMethodDto> PaymentMethods { get; } = [];
+
+    public ObservableCollection<PartyPaymentRow> Payments { get; } = [];
 
     public event EventHandler? DataChanged;
 
@@ -71,10 +85,12 @@ public partial class PartySectionViewModel : OperationViewModel
         OnPropertyChanged(nameof(PaymentTargetText));
         if (_suppressSelection || value is null)
         {
+            ProjectPayments();
             return;
         }
 
         OpenEditorForRow(value);
+        ProjectPayments();
     }
 
     [ObservableProperty]
@@ -116,6 +132,20 @@ public partial class PartySectionViewModel : OperationViewModel
     [ObservableProperty]
     private string _paymentNotes = string.Empty;
 
+    [ObservableProperty]
+    private bool _hasPayments;
+
+    [ObservableProperty]
+    private PartyPaymentRow? _selectedPayment;
+
+    partial void OnSelectedPaymentChanged(PartyPaymentRow? value) =>
+        OnPropertyChanged(nameof(CanReverseSelectedPayment));
+
+    public bool CanReverseSelectedPayment => SelectedPayment?.CanReverse == true;
+
+    [ObservableProperty]
+    private string _paymentReversalReason = string.Empty;
+
     public Task LoadAsync() => RunAsync(async () =>
     {
         var bootstrap = await Api.GetBootstrapAsync();
@@ -128,9 +158,11 @@ public partial class PartySectionViewModel : OperationViewModel
 
         SelectedPaymentMethod = PaymentMethods.FirstOrDefault(item => item.Id == methodId)
             ?? FindDefaultCashPayment(PaymentMethods);
+        _payments = await Api.GetPaymentsAsync();
         await ReloadPartiesAsync();
         CloseEditor();
         ClearPaymentForm();
+        ProjectPayments();
     });
 
     [RelayCommand]
@@ -266,10 +298,40 @@ public partial class PartySectionViewModel : OperationViewModel
             var partyId = SelectedParty.Id;
             await ReloadPartiesAsync();
             SelectById(partyId);
+            _payments = await Api.GetPaymentsAsync();
+            ProjectPayments();
             ClearPaymentForm();
             DataChanged?.Invoke(this, EventArgs.Empty);
             ShowStatusKey(
                 _isCustomer ? "Parties.PaymentReceived" : "Parties.PaymentPaid",
+                result.DocumentNumber,
+                Formatters.Money(result.AmountPaisa),
+                Formatters.Money(result.NewPartyBalancePaisa));
+        });
+    }
+
+    [RelayCommand]
+    private async Task ReverseSelectedPaymentAsync()
+    {
+        if (IsBusy || SelectedParty is null || SelectedPayment is not { CanReverse: true } payment)
+        {
+            return;
+        }
+
+        var partyId = SelectedParty.Id;
+        await RunAsync(async () =>
+        {
+            var result = await Api.ReversePaymentAsync(payment.Id, new ReversePaymentRequest(
+                null,
+                string.IsNullOrWhiteSpace(PaymentReversalReason) ? null : PaymentReversalReason.Trim()));
+            PaymentReversalReason = string.Empty;
+            await ReloadPartiesAsync();
+            SelectById(partyId);
+            _payments = await Api.GetPaymentsAsync();
+            ProjectPayments();
+            DataChanged?.Invoke(this, EventArgs.Empty);
+            ShowStatusKey(
+                "Parties.PaymentReversed",
                 result.DocumentNumber,
                 Formatters.Money(result.AmountPaisa),
                 Formatters.Money(result.NewPartyBalancePaisa));
@@ -288,6 +350,33 @@ public partial class PartySectionViewModel : OperationViewModel
         }
 
         ProjectRows();
+    }
+
+    private void ProjectPayments()
+    {
+        var partyId = SelectedParty?.Id;
+        var selectedPaymentId = SelectedPayment?.Id;
+        Payments.Clear();
+        if (partyId is not null)
+        {
+            foreach (var item in _payments.Where(item => item.PartyId == partyId))
+            {
+                Payments.Add(new PartyPaymentRow(
+                    item.Id,
+                    item.DocumentNumber,
+                    Formatters.DateTime(item.PaidAtUtc),
+                    Loc.GetOrRaw("PaymentPurpose." + item.Purpose, item.Purpose),
+                    Loc.GetOrRaw("Direction." + item.Direction, item.Direction),
+                    Formatters.Money(item.AmountPaisa),
+                    string.IsNullOrWhiteSpace(item.ReferenceNumber) ? "-" : item.ReferenceNumber,
+                    DisplayText.Status(item.Status),
+                    string.Equals(item.Status, "Posted", StringComparison.OrdinalIgnoreCase)
+                        && item.Purpose is "CustomerReceipt" or "SupplierPayment"));
+            }
+        }
+
+        SelectedPayment = Payments.FirstOrDefault(item => item.Id == selectedPaymentId);
+        HasPayments = Payments.Count > 0;
     }
 
     private void ProjectRows()
@@ -395,6 +484,7 @@ public partial class PartySectionViewModel : OperationViewModel
         SelectedParty = null;
         _suppressSelection = false;
         OnPropertyChanged(nameof(PaymentTargetText));
+        ProjectPayments();
     }
 
     private void ClearPaymentForm()

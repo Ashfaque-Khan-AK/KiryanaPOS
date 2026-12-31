@@ -178,8 +178,8 @@
             <StackPanel Spacing="10">
               <loc:LocalizedText Key="Cash.RecentExpenses" Classes="sectionTitle" />
               <loc:LocalizedText Key="Cash.NoExpenses" Classes="muted" IsVisible="{Binding !HasRecentExpenses}" />
-              <ItemsControl ItemsSource="{Binding RecentExpenses}">
-                <ItemsControl.ItemTemplate>
+              <ListBox Classes="plain" MaxHeight="260" ItemsSource="{Binding RecentExpenses}" SelectedItem="{Binding SelectedExpense, Mode=TwoWay}">
+                <ListBox.ItemTemplate>
                   <DataTemplate x:DataType="vm:ExpenseRow">
                     <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,7">
                       <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
@@ -189,12 +189,20 @@
                           <TextBlock Text="{Binding DocumentNumber}" Classes="muted" />
                           <TextBlock Text="{Binding CategoryName}" Classes="muted" />
                           <TextBlock Text="{Binding DateText}" Classes="muted" />
+                          <TextBlock Text="{Binding StatusText}" Classes="muted" />
                         </StackPanel>
                       </Grid>
                     </Border>
                   </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <StackPanel Spacing="6">
+                <loc:LocalizedText Key="Cash.ReversalReason" Classes="label" />
+                <TextBox Text="{Binding ExpenseReversalReason, Mode=TwoWay}" />
+                <Button Classes="secondary" Command="{Binding ReverseExpenseCommand}" IsEnabled="{Binding CanReverseSelectedExpense}" HorizontalAlignment="Left">
+                  <loc:LocalizedText Key="Cash.ReverseExpense" />
+                </Button>
+              </StackPanel>
             </StackPanel>
           </Border>
         </Grid>

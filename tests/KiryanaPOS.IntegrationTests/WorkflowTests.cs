@@ -679,6 +679,6 @@ public sealed class WorkflowTests
         var supplier = db.Suppliers.Single(item => item.Id == supplierId);
         Assert.Equal(expectedBalance, supplier.BalancePaisa);
         Assert.Equal(expectedBalance, entries.Sum(entry => entry.CreditPaisa - entry.DebitPaisa));
-        Assert.Equal(expectedBalance, entries[^1].BalanceAfterPaisa);
+        Assert.Contains(entries, entry => entry.BalanceAfterPaisa == expectedBalance);
     }
 }

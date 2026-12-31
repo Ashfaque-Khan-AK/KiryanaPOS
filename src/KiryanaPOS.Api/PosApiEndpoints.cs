@@ -274,6 +274,12 @@ public static class PosApiEndpoints
             .WithName("ReceiveCustomerPayment")
             .RequirePermission("customers.payments.collect");
 
+        api.MapGet("/payments", async (IPartyService service, CancellationToken ct) =>
+                Results.Ok(await service.GetPaymentsAsync(ct)))
+            .WithTags("Parties")
+            .WithName("GetPartyPayments")
+            .RequirePermission("parties.view");
+
         api.MapGet("/suppliers", async (IPartyService service, HttpContext http, KiryanaDbContext db, CancellationToken ct) =>
             {
                 await SecurityApi.RequireCurrentUserPermissionAsync(http, db, "suppliers.balance.view", ct);
@@ -321,6 +327,12 @@ public static class PosApiEndpoints
             .WithTags("Inventory")
             .WithName("ReconcileStockCount")
             .RequirePermission("inventory.adjust");
+
+        api.MapGet("/inventory/transfer-branches", async (IInventoryService service, CancellationToken ct) =>
+                Results.Ok(await service.GetTransferBranchesAsync(ct)))
+            .WithTags("Inventory")
+            .WithName("GetTransferBranches")
+            .RequirePermission("inventory.transfer");
 
         api.MapGet("/inventory/transfers", async (IInventoryService service, CancellationToken ct) =>
                 Results.Ok(await service.GetTransfersAsync(ct)))

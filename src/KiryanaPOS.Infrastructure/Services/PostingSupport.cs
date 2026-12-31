@@ -28,18 +28,21 @@ internal static class PostingSupport
             .FirstOrDefaultAsync(cancellationToken)
             ?? throw new AppException("setup_missing", "The store has not been initialized.", 503);
 
-        var branch = await db.Branches
-            .Where(item => item.StoreId == store.Id && !item.IsDeleted && item.IsActive)
-            .OrderByDescending(item => item.IsHeadOffice)
-            .ThenBy(item => item.Code)
-            .FirstOrDefaultAsync(cancellationToken)
-            ?? throw new AppException("setup_missing", "No active branch exists for the store.", 503);
-
         var userQuery = db.Users.Where(item => item.StoreId == store.Id && !item.IsDeleted && item.IsActive);
         var user = db.CurrentUserId is Guid currentUserId
             ? await userQuery.SingleOrDefaultAsync(item => item.Id == currentUserId, cancellationToken)
             : await userQuery.OrderBy(item => item.UserName == "owner" ? 0 : 1).ThenBy(item => item.UserName).FirstOrDefaultAsync(cancellationToken);
         if (user is null) throw new AppException("setup_missing", "No active operator exists for the store.", 503);
+
+        var branchQuery = db.Branches
+            .Where(item => item.StoreId == store.Id && !item.IsDeleted && item.IsActive);
+        var branch = await branchQuery
+            .FirstOrDefaultAsync(item => item.Id == user.HomeBranchId, cancellationToken)
+            ?? await branchQuery
+                .OrderByDescending(item => item.IsHeadOffice)
+                .ThenBy(item => item.Code)
+                .FirstOrDefaultAsync(cancellationToken)
+            ?? throw new AppException("setup_missing", "No active branch exists for the store.", 503);
 
         var businessDate = BusinessTime.ToBusinessDate(DateTimeOffset.UtcNow, store.TimeZoneId);
         return new PostingContext(store, branch, user, businessDate);

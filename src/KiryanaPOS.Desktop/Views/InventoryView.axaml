@@ -50,23 +50,81 @@
           </Border>
         </StackPanel>
       </Border>
-      <Border Classes="card" Grid.Column="1">
-        <StackPanel Spacing="8">
-          <StackPanel Orientation="Horizontal" Spacing="8"><loc:LocalizedText Key="Inventory.Movements" Classes="sectionTitle"/><Button Classes="secondary" Command="{Binding RefreshCommand}"><loc:LocalizedText Key="Common.Refresh"/></Button></StackPanel>
-          <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="570">
-            <ItemsControl ItemsSource="{Binding Movements}">
-              <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:StockMovementRow">
-                <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="3,7">
-                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                    <StackPanel Spacing="2"><TextBlock Text="{Binding ProductName}" FontWeight="SemiBold"/><TextBlock Text="{Binding MovementType}" Classes="muted"/><TextBlock Text="{Binding DocumentNumber}" Classes="muted"/></StackPanel>
-                    <StackPanel Grid.Column="1" HorizontalAlignment="Right" Spacing="2"><TextBlock Text="{Binding QuantityText}"/><TextBlock Text="{Binding BalanceText}" Classes="muted"/><TextBlock Text="{Binding CostText}" Classes="muted"/></StackPanel>
-                  </Grid>
-                </Border>
-              </DataTemplate></ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </ScrollViewer>
-        </StackPanel>
-      </Border>
+      <Grid Grid.Column="1" RowDefinitions="1.05*,0.95*" RowSpacing="14">
+        <Border Classes="card" Grid.Row="0">
+          <StackPanel Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="8"><loc:LocalizedText Key="Inventory.Movements" Classes="sectionTitle"/><Button Classes="secondary" Command="{Binding RefreshCommand}"><loc:LocalizedText Key="Common.Refresh"/></Button></StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="270">
+              <ItemsControl ItemsSource="{Binding Movements}">
+                <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:StockMovementRow">
+                  <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="3,7">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                      <StackPanel Spacing="2"><TextBlock Text="{Binding ProductName}" FontWeight="SemiBold"/><TextBlock Text="{Binding MovementType}" Classes="muted"/><TextBlock Text="{Binding DocumentNumber}" Classes="muted"/></StackPanel>
+                      <StackPanel Grid.Column="1" HorizontalAlignment="Right" Spacing="2"><TextBlock Text="{Binding QuantityText}"/><TextBlock Text="{Binding BalanceText}" Classes="muted"/><TextBlock Text="{Binding CostText}" Classes="muted"/></StackPanel>
+                    </Grid>
+                  </Border>
+                </DataTemplate></ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </StackPanel>
+        </Border>
+
+        <Border Classes="card" Grid.Row="1">
+          <StackPanel Spacing="8">
+            <loc:LocalizedText Key="Inventory.TransfersTitle" Classes="sectionTitle" />
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+              <StackPanel Spacing="3">
+                <loc:LocalizedText Key="Inventory.DestinationBranch" Classes="label" />
+                <ComboBox ItemsSource="{Binding TransferBranches}" SelectedItem="{Binding SelectedDestinationBranch, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                  <ComboBox.ItemTemplate><DataTemplate x:DataType="catalog:BranchOptionDto"><TextBlock Text="{Binding Name}"/></DataTemplate></ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="3">
+                <loc:LocalizedText Key="Inventory.Product" Classes="label" />
+                <ComboBox ItemsSource="{Binding Products}" SelectedItem="{Binding SelectedTransferProduct, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                  <ComboBox.ItemTemplate><DataTemplate x:DataType="catalog:ProductDto"><TextBlock Text="{Binding Name}"/></DataTemplate></ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+            </Grid>
+            <Grid ColumnDefinitions="*,1.4*" ColumnSpacing="8">
+              <StackPanel Spacing="3"><loc:LocalizedText Key="Inventory.Quantity" Classes="label"/><TextBox Text="{Binding TransferQuantity, Mode=TwoWay}"/></StackPanel>
+              <StackPanel Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Inventory.Notes" Classes="label"/><TextBox Text="{Binding TransferNotes, Mode=TwoWay}"/></StackPanel>
+            </Grid>
+            <Button Classes="secondary" Command="{Binding CreateTransferCommand}" HorizontalAlignment="Left">
+              <loc:LocalizedText Key="Inventory.CreateTransfer" />
+            </Button>
+            <loc:LocalizedText Key="Inventory.NoTransfers" Classes="muted" IsVisible="{Binding !HasTransfers}" />
+            <ListBox Classes="plain" MaxHeight="150" ItemsSource="{Binding Transfers}" SelectedItem="{Binding SelectedTransfer, Mode=TwoWay}">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:StockTransferRow">
+                  <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="2,6">
+                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="2">
+                      <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{Binding DocumentNumber}" FontWeight="SemiBold" FontSize="12.5" />
+                        <TextBlock Text="{Binding RouteText}" FontSize="12.5" />
+                      </StackPanel>
+                      <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding StatusText}" FontSize="12.5" FontWeight="SemiBold" />
+                      <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{Binding DateText}" Classes="muted" />
+                        <TextBlock Text="{Binding ItemsText}" Classes="muted" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                      <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding CostText}" Classes="muted" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+              <Button Classes="secondary" Command="{Binding DispatchTransferCommand}" IsEnabled="{Binding CanDispatchSelectedTransfer}">
+                <loc:LocalizedText Key="Inventory.DispatchTransfer" />
+              </Button>
+              <Button Classes="primary" Command="{Binding ReceiveTransferCommand}" IsEnabled="{Binding CanReceiveSelectedTransfer}">
+                <loc:LocalizedText Key="Inventory.ReceiveTransfer" />
+              </Button>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </Grid>
     </Grid>
   </Grid>
 </UserControl>

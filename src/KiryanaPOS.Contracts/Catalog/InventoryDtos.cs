@@ -13,3 +13,4 @@ public sealed record CreateStockTransferRequest(Guid ToBranchId, IReadOnlyList<S
 public sealed record StockTransferItemDto(Guid Id, Guid ProductId, string ProductName, string UnitName, long QuantityMilli, long UnitCostMicroPaisa, long TotalCostPaisa, string? Notes);
 public sealed record StockTransferDto(Guid Id, string DocumentNumber, Guid FromBranchId, string FromBranchName, Guid ToBranchId, string ToBranchName, DateTimeOffset TransferDateUtc, string Status, DateTimeOffset? DispatchedAtUtc, DateTimeOffset? ReceivedAtUtc, string? Notes, IReadOnlyList<StockTransferItemDto> Items);
 public sealed record StockTransferResultDto(Guid Id, string DocumentNumber, string Status, Guid FromBranchId, Guid ToBranchId, long TotalCostPaisa, DateTimeOffset? DispatchedAtUtc, DateTimeOffset? ReceivedAtUtc);
+public sealed record BranchOptionDto(Guid Id, string Code, string Name, bool IsHeadOffice);

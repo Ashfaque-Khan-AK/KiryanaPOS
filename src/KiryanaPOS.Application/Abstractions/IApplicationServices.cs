@@ -41,10 +41,12 @@ public interface IInventoryService
     Task<StockTransferResultDto> CreateTransferAsync(CreateStockTransferRequest request, CancellationToken cancellationToken = default);
     Task<StockTransferResultDto> DispatchTransferAsync(Guid id, CancellationToken cancellationToken = default);
     Task<StockTransferResultDto> ReceiveTransferAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<BranchOptionDto>> GetTransferBranchesAsync(CancellationToken cancellationToken = default);
 }
 
 public interface IPartyService
 {
+    Task<IReadOnlyList<PaymentListItemDto>> GetPaymentsAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<CustomerDto>> GetCustomersAsync(CancellationToken cancellationToken = default);
 
     Task<CustomerDto> SaveCustomerAsync(SavePartyRequest request, CancellationToken cancellationToken = default);

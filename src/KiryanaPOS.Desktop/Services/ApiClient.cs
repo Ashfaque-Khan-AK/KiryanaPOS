@@ -138,6 +138,27 @@ public sealed class ApiClient
     public Task<StockCountResultDto> ReconcileStockCountAsync(CreateStockCountRequest request, CancellationToken cancellationToken = default) =>
         SendAsync<StockCountResultDto>(HttpMethod.Post, "api/inventory/counts/reconcile", request, cancellationToken);
 
+    public Task<IReadOnlyList<BranchOptionDto>> GetTransferBranchesAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<BranchOptionDto>>(HttpMethod.Get, "api/inventory/transfer-branches", null, cancellationToken);
+
+    public Task<IReadOnlyList<StockTransferDto>> GetStockTransfersAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<StockTransferDto>>(HttpMethod.Get, "api/inventory/transfers", null, cancellationToken);
+
+    public Task<StockTransferResultDto> CreateStockTransferAsync(CreateStockTransferRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<StockTransferResultDto>(HttpMethod.Post, "api/inventory/transfers", request, cancellationToken);
+
+    public Task<StockTransferResultDto> DispatchStockTransferAsync(Guid id, CancellationToken cancellationToken = default) =>
+        SendAsync<StockTransferResultDto>(HttpMethod.Post, $"api/inventory/transfers/{id}/dispatch", null, cancellationToken);
+
+    public Task<StockTransferResultDto> ReceiveStockTransferAsync(Guid id, CancellationToken cancellationToken = default) =>
+        SendAsync<StockTransferResultDto>(HttpMethod.Post, $"api/inventory/transfers/{id}/receive", null, cancellationToken);
+
+    public Task<IReadOnlyList<PaymentListItemDto>> GetPaymentsAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<PaymentListItemDto>>(HttpMethod.Get, "api/payments", null, cancellationToken);
+
+    public Task<PartyPaymentReversalResultDto> ReversePaymentAsync(Guid paymentId, ReversePaymentRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<PartyPaymentReversalResultDto>(HttpMethod.Post, $"api/payments/{paymentId}/reverse", request, cancellationToken);
+
     public Task<IReadOnlyList<CustomerDto>> GetCustomersAsync(CancellationToken cancellationToken = default) =>
         SendAsync<IReadOnlyList<CustomerDto>>(HttpMethod.Get, "api/customers", null, cancellationToken);
 
@@ -195,6 +216,12 @@ public sealed class ApiClient
     public Task<PurchaseReturnResultDto> CreatePurchaseReturnAsync(Guid purchaseId, CreatePurchaseReturnRequest request, CancellationToken cancellationToken = default) =>
         SendAsync<PurchaseReturnResultDto>(HttpMethod.Post, $"api/purchases/{purchaseId}/returns", request, cancellationToken);
 
+    public Task<IReadOnlyList<PurchaseReturnListItemDto>> GetPurchaseReturnsAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<PurchaseReturnListItemDto>>(HttpMethod.Get, "api/purchase-returns", null, cancellationToken);
+
+    public Task<PurchaseReturnResultDto> ReversePurchaseReturnAsync(Guid returnId, ReversePurchaseReturnRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<PurchaseReturnResultDto>(HttpMethod.Post, $"api/purchase-returns/{returnId}/reverse", request, cancellationToken);
+
     public Task<CashStatusDto> GetCashStatusAsync(CancellationToken cancellationToken = default) =>
         SendAsync<CashStatusDto>(HttpMethod.Get, "api/cash/status", null, cancellationToken);
 
@@ -206,6 +233,9 @@ public sealed class ApiClient
 
     public Task<ExpenseDto> CreateExpenseAsync(CreateExpenseRequest request, CancellationToken cancellationToken = default) =>
         SendAsync<ExpenseDto>(HttpMethod.Post, "api/expenses", request, cancellationToken);
+
+    public Task<ExpenseDto> ReverseExpenseAsync(Guid expenseId, ReverseExpenseRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<ExpenseDto>(HttpMethod.Post, $"api/expenses/{expenseId}/reverse", request, cancellationToken);
 
     public Task<DashboardDto> GetDashboardAsync(CancellationToken cancellationToken = default) =>
         SendAsync<DashboardDto>(HttpMethod.Get, "api/reports/dashboard", null, cancellationToken);

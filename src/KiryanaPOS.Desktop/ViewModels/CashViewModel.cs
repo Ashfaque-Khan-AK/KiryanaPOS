@@ -16,13 +16,16 @@ public sealed record CashTransactionRow(
     string SourceDocument);
 
 public sealed record ExpenseRow(
+    Guid Id,
     string DateText,
     string DocumentNumber,
     string CategoryName,
     string MethodName,
     string Description,
     string PayeeText,
-    string AmountText);
+    string AmountText,
+    string StatusText,
+    bool CanReverse);
 
 public partial class CashViewModel : PageViewModel
 {
@@ -102,6 +105,17 @@ public partial class CashViewModel : PageViewModel
 
     [ObservableProperty]
     private string _expenseReference = string.Empty;
+
+    [ObservableProperty]
+    private ExpenseRow? _selectedExpense;
+
+    partial void OnSelectedExpenseChanged(ExpenseRow? value) =>
+        OnPropertyChanged(nameof(CanReverseSelectedExpense));
+
+    public bool CanReverseSelectedExpense => SelectedExpense?.CanReverse == true;
+
+    [ObservableProperty]
+    private string _expenseReversalReason = string.Empty;
 
     public override Task LoadAsync() => RunAsync(async () =>
     {
@@ -223,6 +237,25 @@ public partial class CashViewModel : PageViewModel
         });
     }
 
+    [RelayCommand]
+    private async Task ReverseExpenseAsync()
+    {
+        if (IsBusy || SelectedExpense is not { CanReverse: true } expense)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Api.ReverseExpenseAsync(expense.Id, new ReverseExpenseRequest(
+                string.IsNullOrWhiteSpace(ExpenseReversalReason) ? null : ExpenseReversalReason.Trim()));
+            ExpenseReversalReason = string.Empty;
+            ApplyStatus(await Api.GetCashStatusAsync());
+            NotifyDataChanged();
+            ShowStatusKey("Cash.ExpenseReversed", result.DocumentNumber);
+        });
+    }
+
     protected override void OnLanguageChanged() => ProjectStatus();
 
     private void PopulatePaymentMethods(IEnumerable<PaymentMethodDto> methods, Guid? preferredId)
@@ -288,19 +321,24 @@ public partial class CashViewModel : PageViewModel
 
         HasTransactions = Transactions.Count > 0;
 
+        var selectedExpenseId = SelectedExpense?.Id;
         RecentExpenses.Clear();
         foreach (var item in status.RecentExpenses)
         {
             RecentExpenses.Add(new ExpenseRow(
+                item.Id,
                 Formatters.DateTime(item.ExpenseDateUtc),
                 item.DocumentNumber,
                 item.CategoryName,
                 item.PaymentMethodName,
                 item.Description,
                 string.IsNullOrWhiteSpace(item.PayeeName) ? "-" : item.PayeeName,
-                Formatters.Money(item.AmountPaisa)));
+                Formatters.Money(item.AmountPaisa),
+                DisplayText.Status(item.Status),
+                string.Equals(item.Status, "Posted", StringComparison.OrdinalIgnoreCase) && item.ReversalOfExpenseId is null));
         }
 
+        SelectedExpense = RecentExpenses.FirstOrDefault(item => item.Id == selectedExpenseId);
         HasRecentExpenses = RecentExpenses.Count > 0;
     }
 }

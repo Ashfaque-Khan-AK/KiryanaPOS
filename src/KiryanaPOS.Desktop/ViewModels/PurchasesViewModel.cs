@@ -37,6 +37,18 @@ public sealed record PurchasePaymentRow(
     string ReferenceText,
     string TimeText);
 
+public sealed record PurchaseRefundOption(Guid? MethodId, string Name);
+
+public sealed record PurchaseReturnRow(
+    Guid Id,
+    string DocumentNumber,
+    string DateText,
+    string TotalText,
+    string RefundText,
+    string CreditText,
+    string StatusText,
+    bool CanReverse);
+
 public sealed partial class PurchaseReturnLineDraft : ObservableObject
 {
     public PurchaseReturnLineDraft(PurchaseDetailItemDto item)
@@ -117,6 +129,7 @@ public sealed partial class PurchaseLineDraft : ObservableObject
 public partial class PurchasesViewModel : PageViewModel
 {
     private IReadOnlyList<PurchaseListItemDto> _purchases = [];
+    private IReadOnlyList<PurchaseReturnListItemDto> _purchaseReturns = [];
     private PurchaseDetailDto? _detail;
     private readonly Dictionary<Guid, IReadOnlyList<ProductUnitAdminDto>> _productUnits = [];
     private bool _suppressSelection;
@@ -137,6 +150,10 @@ public partial class PurchasesViewModel : PageViewModel
     public ObservableCollection<ProductUnitAdminDto> LineUnits { get; } = [];
 
     public ObservableCollection<PaymentMethodDto> PaymentMethods { get; } = [];
+
+    public ObservableCollection<PurchaseRefundOption> ReturnRefundOptions { get; } = [];
+
+    public ObservableCollection<PurchaseReturnRow> PurchaseReturns { get; } = [];
 
     public ObservableCollection<PurchaseLineDraft> DraftLines { get; } = [];
 
@@ -259,6 +276,23 @@ public partial class PurchasesViewModel : PageViewModel
 
     [ObservableProperty] private string _lastPurchaseReturn = string.Empty;
 
+    [ObservableProperty] private PurchaseRefundOption? _selectedReturnRefundOption;
+
+    [ObservableProperty] private string _purchaseReturnRefundAmount = string.Empty;
+
+    [ObservableProperty] private string _purchaseReturnRefundReference = string.Empty;
+
+    [ObservableProperty] private bool _hasPurchaseReturns;
+
+    [ObservableProperty] private PurchaseReturnRow? _selectedPurchaseReturn;
+
+    partial void OnSelectedPurchaseReturnChanged(PurchaseReturnRow? value) =>
+        OnPropertyChanged(nameof(CanReversePurchaseReturn));
+
+    public bool CanReversePurchaseReturn => SelectedPurchaseReturn?.CanReverse == true;
+
+    [ObservableProperty] private string _purchaseReturnReversalReason = string.Empty;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNoPayments))]
     private bool _hasPayments;
@@ -342,19 +376,74 @@ public partial class PurchasesViewModel : PageViewModel
             ShowErrorKey("Purchases.ReturnNothingSelected");
             return;
         }
+        var refundMethodId = SelectedReturnRefundOption?.MethodId;
+        long? refundAmount = null;
+        if (!string.IsNullOrWhiteSpace(PurchaseReturnRefundAmount))
+        {
+            if (refundMethodId is null)
+            {
+                ShowErrorKey("Validation.RefundMethodRequired");
+                return;
+            }
+
+            if (!Formatters.TryParseMoney(PurchaseReturnRefundAmount, out var parsedRefund) || parsedRefund <= 0)
+            {
+                ShowErrorKey("Validation.AmountInvalid");
+                return;
+            }
+
+            refundAmount = parsedRefund;
+        }
+
+        var refundReference = string.IsNullOrWhiteSpace(PurchaseReturnRefundReference)
+            ? null
+            : PurchaseReturnRefundReference.Trim();
+        if (refundMethodId is null && refundReference is not null)
+        {
+            ShowErrorKey("Validation.RefundMethodRequired");
+            return;
+        }
+
         var purchaseId = _detail.Id;
         var result = await Api.CreatePurchaseReturnAsync(purchaseId, new CreatePurchaseReturnRequest(purchaseId, selected,
             string.IsNullOrWhiteSpace(PurchaseReturnReason) ? "Supplier goods return" : PurchaseReturnReason.Trim(),
-            string.IsNullOrWhiteSpace(PurchaseReturnNotes) ? null : PurchaseReturnNotes.Trim()));
+            string.IsNullOrWhiteSpace(PurchaseReturnNotes) ? null : PurchaseReturnNotes.Trim(),
+            refundMethodId,
+            refundAmount,
+            refundReference));
         LastPurchaseReturn = $"{result.DocumentNumber} · {Formatters.Money(result.GrandTotalPaisa)}";
         PurchaseReturnReason = string.Empty;
         PurchaseReturnNotes = string.Empty;
+        PurchaseReturnRefundAmount = string.Empty;
+        PurchaseReturnRefundReference = string.Empty;
         _purchases = await Api.GetPurchasesAsync();
         ProjectPurchases();
         SelectPurchaseRow(purchaseId);
         await LoadPurchaseDetailCoreAsync(purchaseId);
         NotifyDataChanged();
         ShowStatusKey("Purchases.ReturnPosted", result.DocumentNumber, Formatters.Money(result.GrandTotalPaisa));
+    });
+
+    [RelayCommand]
+    private Task ReversePurchaseReturnAsync() => RunAsync(async () =>
+    {
+        if (_detail is null || SelectedPurchaseReturn is not { CanReverse: true } selected)
+        {
+            return;
+        }
+
+        var purchaseId = _detail.Id;
+        var result = await Api.ReversePurchaseReturnAsync(selected.Id, new ReversePurchaseReturnRequest(
+            string.IsNullOrWhiteSpace(PurchaseReturnReversalReason)
+                ? "Purchase return reversal"
+                : PurchaseReturnReversalReason.Trim()));
+        PurchaseReturnReversalReason = string.Empty;
+        _purchases = await Api.GetPurchasesAsync();
+        ProjectPurchases();
+        SelectPurchaseRow(purchaseId);
+        await LoadPurchaseDetailCoreAsync(purchaseId);
+        NotifyDataChanged();
+        ShowStatusKey("Purchases.ReturnReversed", result.DocumentNumber);
     });
 
     [RelayCommand]
@@ -502,12 +591,11 @@ public partial class PurchasesViewModel : PageViewModel
         await RunAsync(async () =>
         {
             var posted = await Api.CreatePurchaseAsync(request);
-            _detail = posted;
             _purchases = await Api.GetPurchasesAsync();
             await ReloadMasterDataAsync();
             ProjectPurchases();
             SelectPurchaseRow(posted.Id);
-            ProjectDetail();
+            await LoadPurchaseDetailCoreAsync(posted.Id);
             IsEditorOpen = false;
             ResetEditor();
             NotifyDataChanged();
@@ -517,6 +605,7 @@ public partial class PurchasesViewModel : PageViewModel
 
     protected override void OnLanguageChanged()
     {
+        PopulateReturnRefundOptions(SelectedReturnRefundOption?.MethodId);
         ProjectPurchases();
         if (_detail is not null)
         {
@@ -560,11 +649,26 @@ public partial class PurchasesViewModel : PageViewModel
 
         SelectedPaymentMethod = PaymentMethods.FirstOrDefault(item => item.Id == methodId)
             ?? FindDefaultCashPayment(PaymentMethods);
+        PopulateReturnRefundOptions(SelectedReturnRefundOption?.MethodId);
+    }
+
+    private void PopulateReturnRefundOptions(Guid? preferredMethodId)
+    {
+        ReturnRefundOptions.Clear();
+        ReturnRefundOptions.Add(new PurchaseRefundOption(null, Loc.Get("Purchases.RefundToCredit")));
+        foreach (var method in PaymentMethods)
+        {
+            ReturnRefundOptions.Add(new PurchaseRefundOption(method.Id, method.Name));
+        }
+
+        SelectedReturnRefundOption = ReturnRefundOptions.FirstOrDefault(item => item.MethodId == preferredMethodId)
+            ?? ReturnRefundOptions[0];
     }
 
     private async Task LoadPurchaseDetailCoreAsync(Guid purchaseId)
     {
         _detail = await Api.GetPurchaseAsync(purchaseId);
+        _purchaseReturns = await Api.GetPurchaseReturnsAsync();
         ProjectDetail();
     }
 
@@ -664,14 +768,36 @@ public partial class PurchasesViewModel : PageViewModel
 
         HasPayments = DetailPayments.Count > 0;
         CanReturnPurchase = string.Equals(detail.Status, "Posted", StringComparison.OrdinalIgnoreCase) && ReturnLines.Count > 0;
+
+        var selectedReturnId = SelectedPurchaseReturn?.Id;
+        PurchaseReturns.Clear();
+        foreach (var item in _purchaseReturns.Where(item => item.OriginalPurchaseId == detail.Id))
+        {
+            PurchaseReturns.Add(new PurchaseReturnRow(
+                item.Id,
+                item.DocumentNumber,
+                Formatters.DateTime(item.ReturnDateUtc),
+                Formatters.Money(item.GrandTotalPaisa),
+                Formatters.Money(item.RefundReceivedPaisa),
+                Formatters.Money(item.CreditPaisa),
+                DisplayText.Status(item.Status),
+                string.Equals(item.Status, "Posted", StringComparison.OrdinalIgnoreCase) && !item.IsReversal));
+        }
+
+        SelectedPurchaseReturn = PurchaseReturns.FirstOrDefault(item => item.Id == selectedReturnId);
+        HasPurchaseReturns = PurchaseReturns.Count > 0;
     }
 
     private void ClearDetail()
     {
         _detail = null;
+        _purchaseReturns = [];
         HasPurchaseDetail = false;
         CanReturnPurchase = false;
         HasPayments = false;
+        HasPurchaseReturns = false;
+        PurchaseReturns.Clear();
+        SelectedPurchaseReturn = null;
         DetailItems.Clear();
         ReturnLines.Clear();
         DetailPayments.Clear();

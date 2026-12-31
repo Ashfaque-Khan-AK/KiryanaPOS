@@ -283,6 +283,17 @@ public sealed class InventoryService : IInventoryService
         return new StockCountResultDto(count.Id, countNumber, count.Status.ToString(), request.Items.Count, variances.Count, gain, loss);
     }
 
+    public async Task<IReadOnlyList<BranchOptionDto>> GetTransferBranchesAsync(CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        return await _db.Branches
+            .Where(item => item.StoreId == context.Store.Id && !item.IsDeleted && item.IsActive)
+            .OrderByDescending(item => item.IsHeadOffice)
+            .ThenBy(item => item.Code)
+            .Select(item => new BranchOptionDto(item.Id, item.Code, item.Name, item.IsHeadOffice))
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<StockTransferDto>> GetTransfersAsync(CancellationToken cancellationToken = default)
     {
         var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);

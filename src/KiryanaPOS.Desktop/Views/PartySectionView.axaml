@@ -134,6 +134,39 @@
               <Button Classes="primary" Command="{Binding SubmitPaymentCommand}" IsEnabled="{Binding IsNotBusy}" HorizontalAlignment="Left">
                 <TextBlock Text="{Binding PaymentButtonText}" />
               </Button>
+
+              <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0"
+                      IsVisible="{Binding HasPayments}">
+                <StackPanel Spacing="8">
+                  <loc:LocalizedText Key="Parties.PaymentHistory" Classes="sectionTitle" />
+                  <ListBox Classes="plain" MaxHeight="220" ItemsSource="{Binding Payments}" SelectedItem="{Binding SelectedPayment, Mode=TwoWay}">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate x:DataType="vm:PartyPaymentRow">
+                        <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,7">
+                          <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="2">
+                            <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                              <TextBlock Text="{Binding DocumentNumber}" FontWeight="SemiBold" FontSize="12.5" />
+                              <TextBlock Text="{Binding PurposeText}" FontSize="12.5" />
+                              <TextBlock Text="{Binding DirectionText}" Classes="muted" />
+                            </StackPanel>
+                            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding AmountText}" FontWeight="SemiBold" FontSize="12.5" />
+                            <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                              <TextBlock Text="{Binding DateText}" Classes="muted" />
+                              <TextBlock Text="{Binding ReferenceText}" Classes="muted" />
+                              <TextBlock Text="{Binding StatusText}" Classes="muted" />
+                            </StackPanel>
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                  <loc:LocalizedText Key="Parties.ReversalReason" Classes="label" />
+                  <TextBox Text="{Binding PaymentReversalReason, Mode=TwoWay}" />
+                  <Button Classes="secondary" Command="{Binding ReverseSelectedPaymentCommand}" IsEnabled="{Binding CanReverseSelectedPayment}" HorizontalAlignment="Left">
+                    <loc:LocalizedText Key="Parties.ReversePayment" />
+                  </Button>
+                </StackPanel>
+              </Border>
             </StackPanel>
           </Border>
         </StackPanel>

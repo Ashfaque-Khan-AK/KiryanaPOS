@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using KiryanaPOS.Api;
@@ -8,7 +8,9 @@ using KiryanaPOS.Contracts.Setup;
 using KiryanaPOS.Contracts.Catalog;
 using KiryanaPOS.Contracts.Parties;
 using KiryanaPOS.Contracts.Sales;
+using KiryanaPOS.Domain.Common;
 using KiryanaPOS.Domain.Core;
+using KiryanaPOS.Domain.SystemManagement;
 using KiryanaPOS.Infrastructure.Persistence;
 using KiryanaPOS.Infrastructure.Services;
 using KiryanaPOS.IntegrationTests.Infrastructure;
@@ -355,6 +357,88 @@ public sealed class SecurityWorkflowTests
             Assert.Equal(HttpStatusCode.OK, afterRestart.StatusCode);
             Assert.Equal(firstBody, await afterRestart.Content.ReadAsStringAsync());
         }
+    }
+
+    [Fact]
+    public async Task Idempotency_expires_completed_keys_and_rejects_in_progress_collision()
+    {
+        await using var seeded = await PosTestHost.CreateAsync();
+        await using var server = await SecurityTestServer.StartAsync(seeded.DatabasePath);
+        Assert.True((await server.Client.PostAsJsonAsync("api/auth/setup-owner",
+            new OwnerSetupRequest("owner", "Shop Owner", "a-strong-owner-password-123"))).IsSuccessStatusCode);
+        var login = await LoginAsync(server.Client, "owner", "a-strong-owner-password-123");
+
+        async Task<HttpResponseMessage> SendAsync(string value, string key)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "api/test/idempotency")
+            {
+                Content = JsonContent.Create(new IdempotencyProbeRequest(value))
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", login.AccessToken);
+            request.Headers.Add("Idempotency-Key", key);
+            return await server.Client.SendAsync(request);
+        }
+
+        var first = await SendAsync("expiry-sale", "expiring-key");
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Contains("\"calls\":1", await first.Content.ReadAsStringAsync());
+
+        await using (var db = seeded.CreateContext())
+        {
+            var key = await db.IdempotencyKeys.SingleAsync(item => item.IdempotencyKeyValue == "expiring-key");
+            key.ExpiresAtUtc = DateTimeOffset.UtcNow.AddMinutes(-1);
+            await db.SaveChangesAsync();
+        }
+
+        var replayAfterExpiry = await SendAsync("expiry-sale", "expiring-key");
+        Assert.Equal(HttpStatusCode.OK, replayAfterExpiry.StatusCode);
+        Assert.Contains("\"calls\":2", await replayAfterExpiry.Content.ReadAsStringAsync());
+
+        var inProgressSeed = await SendAsync("busy-sale", "busy-key");
+        Assert.Equal(HttpStatusCode.OK, inProgressSeed.StatusCode);
+        await using (var db = seeded.CreateContext())
+        {
+            var key = await db.IdempotencyKeys.SingleAsync(item => item.IdempotencyKeyValue == "busy-key");
+            key.Status = IdempotencyStatus.InProgress;
+            await db.SaveChangesAsync();
+        }
+
+        var collision = await SendAsync("busy-sale", "busy-key");
+        Assert.Equal(HttpStatusCode.Conflict, collision.StatusCode);
+        Assert.Contains("idempotency_in_progress", await collision.Content.ReadAsStringAsync());
+        await using (var db = seeded.CreateContext())
+        {
+            var key = await db.IdempotencyKeys.SingleAsync(item => item.IdempotencyKeyValue == "busy-key");
+            key.Status = IdempotencyStatus.Failed;
+            await db.SaveChangesAsync();
+        }
+
+        var failedReplay = await SendAsync("busy-sale", "busy-key");
+        Assert.Equal(HttpStatusCode.Conflict, failedReplay.StatusCode);
+        Assert.Contains("idempotency_failed", await failedReplay.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Completed_workflow_endpoints_are_exposed_to_authenticated_owner()
+    {
+        await using var seeded = await PosTestHost.CreateAsync();
+        await using var server = await SecurityTestServer.StartAsync(seeded.DatabasePath);
+        Assert.True((await server.Client.PostAsJsonAsync("api/auth/setup-owner",
+            new OwnerSetupRequest("owner", "Shop Owner", "a-strong-owner-password-123"))).IsSuccessStatusCode);
+        var login = await LoginAsync(server.Client, "owner", "a-strong-owner-password-123");
+        server.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.AccessToken);
+
+        var branchesResponse = await server.Client.GetAsync("api/inventory/transfer-branches");
+        Assert.Equal(HttpStatusCode.OK, branchesResponse.StatusCode);
+        var branches = await branchesResponse.Content.ReadFromJsonAsync<List<BranchOptionDto>>();
+        Assert.Single(branches!);
+        Assert.True(branches![0].IsHeadOffice);
+        var transfers = await server.Client.GetFromJsonAsync<List<StockTransferDto>>("api/inventory/transfers");
+        Assert.Empty(transfers!);
+        var payments = await server.Client.GetFromJsonAsync<List<PaymentListItemDto>>("api/payments");
+        Assert.Empty(payments!);
+        var returns = await server.Client.GetFromJsonAsync<List<KiryanaPOS.Contracts.Purchasing.PurchaseReturnListItemDto>>("api/purchase-returns");
+        Assert.Empty(returns!);
     }
 
     private static async Task<LoginResultDto> LoginAsync(HttpClient client, string userName, string password)

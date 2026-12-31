@@ -71,8 +71,10 @@ public sealed class BackupService : IBackupService
         }
 
         var databasePath = ResolveDatabasePath();
+        var databaseDirectory = Path.GetDirectoryName(databasePath)
+            ?? throw AppException.Conflict("backup_unsupported", "The database directory could not be resolved.");
         var backupDirectory = ResolveBackupDirectory(databasePath);
-        var sourcePath = ResolveContainedBackupPath(backupDirectory, sourceHistory.RelativePath);
+        var sourcePath = ResolveContainedBackupPath(databaseDirectory, backupDirectory, sourceHistory.RelativePath);
         if (!File.Exists(sourcePath))
         {
             throw AppException.Validation("backup_file_missing", "The backup file no longer exists.");
@@ -280,11 +282,11 @@ public sealed class BackupService : IBackupService
             : Path.GetFullPath(Path.Combine(databaseDirectory, configured));
     }
 
-    private static string ResolveContainedBackupPath(string backupDirectory, string relativePath)
+    private static string ResolveContainedBackupPath(string databaseDirectory, string backupDirectory, string relativePath)
     {
         var root = Path.GetFullPath(backupDirectory)
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var candidate = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(root)!, relativePath));
+        var candidate = Path.GetFullPath(Path.Combine(databaseDirectory, relativePath));
         if (!candidate.StartsWith(root, StringComparison.OrdinalIgnoreCase))
         {
             throw AppException.Validation("backup_path_invalid", "Backup path is outside the configured backup directory.");

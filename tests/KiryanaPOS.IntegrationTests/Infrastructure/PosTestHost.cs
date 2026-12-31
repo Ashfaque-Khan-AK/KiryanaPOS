@@ -91,6 +91,12 @@ internal sealed class PosTestHost : IAsyncDisposable
         return await action(new ReportService(context));
     }
 
+    public async Task<TResult> BackupAsync<TResult>(Func<IBackupService, Task<TResult>> action)
+    {
+        await using var context = CreateContext();
+        return await action(new BackupService(context, new EmptyConfiguration()));
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _database.DisposeAsync();

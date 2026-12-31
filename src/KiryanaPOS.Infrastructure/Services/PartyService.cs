@@ -20,6 +20,44 @@ public sealed class PartyService : IPartyService
         _allocator = allocator;
     }
 
+    public async Task<IReadOnlyList<PaymentListItemDto>> GetPaymentsAsync(CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var payments = await _db.Payments
+            .Where(item => item.StoreId == context.Store.Id)
+            .OrderByDescending(item => item.PaidAtUtc)
+            .ThenByDescending(item => item.Id)
+            .Take(200)
+            .ToListAsync(cancellationToken);
+        var methodIds = payments.Select(item => item.PaymentMethodId).Distinct().ToList();
+        var methods = await _db.PaymentMethods
+            .Where(item => methodIds.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
+        var customerIds = payments.Where(item => item.CustomerId is not null).Select(item => item.CustomerId!.Value).Distinct().ToList();
+        var customers = await _db.Customers
+            .Where(item => customerIds.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
+        var supplierIds = payments.Where(item => item.SupplierId is not null).Select(item => item.SupplierId!.Value).Distinct().ToList();
+        var suppliers = await _db.Suppliers
+            .Where(item => supplierIds.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
+        return payments.Select(item => new PaymentListItemDto(
+            item.Id,
+            item.DocumentNumber,
+            item.CustomerId ?? item.SupplierId,
+            item.Purpose.ToString(),
+            item.Direction.ToString(),
+            item.CustomerId is Guid customerId
+                ? customers.GetValueOrDefault(customerId, "-")
+                : item.SupplierId is Guid supplierId ? suppliers.GetValueOrDefault(supplierId, "-") : "-",
+            methods.GetValueOrDefault(item.PaymentMethodId, "-"),
+            item.AmountPaisa,
+            item.ReferenceNumber,
+            item.PaidAtUtc,
+            item.Status.ToString(),
+            item.ReversalOfPaymentId is not null)).ToList();
+    }
+
     public async Task<IReadOnlyList<CustomerDto>> GetCustomersAsync(CancellationToken cancellationToken = default)
     {
         var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
