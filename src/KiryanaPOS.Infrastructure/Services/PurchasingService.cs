@@ -317,13 +317,29 @@ public sealed class PurchasingService : IPurchasingService
             var line = resolvedLines[index];
             var calc = calculation.Lines[index];
             var plan = costPlans[index];
+            ProductBatch? batch = null;
+            if (line.Product.IsBatchTracked)
+            {
+                batch = await BatchSupport.GetOrCreateForReceiptAsync(
+                    _db,
+                    context.Branch.Id,
+                    line.Product,
+                    line.BatchNumber,
+                    line.ManufacturingDate,
+                    line.ExpiryDate,
+                    now,
+                    context.Operator.Id,
+                    cancellationToken);
+                BatchSupport.Receive(batch, line.BaseQuantityMilli, now, context.Operator.Id);
+            }
+
             var item = new PurchaseItem
             {
                 PurchaseId = purchase.Id,
                 LineNumber = index + 1,
                 ProductId = line.Product.Id,
                 ProductUnitId = line.ProductUnit.Id,
-                ProductBatchId = null,
+                ProductBatchId = batch?.Id,
                 ProductNameSnapshot = line.Product.Name,
                 UnitNameSnapshot = line.Unit.Name,
                 ConversionNumerator = line.ProductUnit.ConversionNumerator,
@@ -345,6 +361,7 @@ public sealed class PurchasingService : IPurchasingService
                 StoreId = context.Store.Id,
                 BranchId = context.Branch.Id,
                 ProductId = line.Product.Id,
+                ProductBatchId = batch?.Id,
                 MovementType = StockMovementType.Purchase,
                 QuantityInMilli = line.BaseQuantityMilli,
                 QuantityOutMilli = 0,
@@ -515,8 +532,9 @@ public sealed class PurchasingService : IPurchasingService
             || request.Items.Select(item => item.PurchaseItemId).Distinct().Count() != request.Items.Count
             || request.Reason?.Length > 512 || request.Notes?.Length > 1000
             || request.RefundAmountPaisa is <= 0
+            || request.NegotiatedCreditPaisa is <= 0
             || request.RefundReferenceNumber?.Trim().Length > 64)
-            throw AppException.Validation("purchase_return_invalid", "Add unique purchase lines with positive quantities and a valid reason.");
+            throw AppException.Validation("purchase_return_invalid", "Add unique purchase lines with positive quantities, a valid reason and a positive negotiated credit if supplied.");
         if (request.RefundMethodId is null && (request.RefundAmountPaisa is not null || Clean(request.RefundReferenceNumber) is not null))
             throw AppException.Validation("refund_method_required", "Select a refund method when recording a supplier refund.");
         await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
@@ -561,14 +579,13 @@ public sealed class PurchasingService : IPurchasingService
         var requestedProductIds = request.Items.Select(line => byId[line.PurchaseItemId].ProductId).Distinct().ToArray();
         var products = await _db.Products.Where(item => item.StoreId == context.Store.Id && requestedProductIds.Contains(item.Id))
             .ToDictionaryAsync(item => item.Id, cancellationToken);
-        if (products.Values.Any(item => item.IsBatchTracked || item.IsExpiryTracked))
-            throw AppException.Validation("batch_tracking_not_supported", "Batch or expiry tracked purchase returns are not enabled.");
 
         var now = DateTimeOffset.UtcNow;
-        var plans = new List<(PurchaseItem Original, Product Product, StockBalance Balance, long Quantity, long BaseQuantity,
+        var plans = new List<(PurchaseItem Original, Product Product, StockBalance Balance, ProductBatch? Batch, long Quantity, long BaseQuantity,
             long Gross, long Discount, long Net, long Tax, long InvoiceShare, long Total, long InventoryUnitCostMicro, long InventoryValue)>();
         long subtotal = 0, taxTotal = 0, grandTotal = 0, inventoryRemoved = 0;
         var reservedStock = new Dictionary<Guid, long>();
+        var reservedBatchStock = new Dictionary<Guid, long>();
         foreach (var line in request.Items)
         {
             var original = byId[line.PurchaseItemId];
@@ -597,19 +614,58 @@ public sealed class PurchasingService : IPurchasingService
             if (baseQty > balance.QuantityMilli - reserved)
                 throw AppException.Validation("insufficient_stock", $"{product.Name} does not have enough stock to return.");
             reservedStock[product.Id] = checked(reserved + baseQty);
+
+            ProductBatch? batch = null;
+            if (product.IsBatchTracked)
+            {
+                if (original.ProductBatchId is not { } batchId)
+                {
+                    throw AppException.Validation("batch_history_missing", $"The original purchase line for {product.Name} has no batch record.");
+                }
+
+                batch = await BatchSupport.FindAsync(_db, context.Branch.Id, product.Id, batchId, cancellationToken)
+                    ?? throw AppException.Validation("batch_not_found", $"The batch for {product.Name} was not found.");
+                var reservedBatch = reservedBatchStock.GetValueOrDefault(batch.Id);
+                if (baseQty > batch.RemainingQuantityMilli - reservedBatch)
+                {
+                    throw AppException.Validation("insufficient_batch_stock", $"Batch {batch.BatchNumber} for {product.Name} does not have enough remaining stock to return.");
+                }
+
+                reservedBatchStock[batch.Id] = checked(reservedBatch + baseQty);
+            }
+
             var costMicro = balance.AverageCostMicroPaisa;
             var inventoryValue = WeightedAverageCost.ValuePaisa(baseQty, costMicro);
-            subtotal = checked(subtotal + net);
+            subtotal = checked(subtotal + net - invoiceShare);
             taxTotal = checked(taxTotal + tax);
             grandTotal = checked(grandTotal + total);
             inventoryRemoved = checked(inventoryRemoved + inventoryValue);
-            plans.Add((original, product, balance, line.QuantityMilli, baseQty, gross, discount, net, tax, invoiceShare,
+            plans.Add((original, product, balance, batch, line.QuantityMilli, baseQty, gross, discount, net, tax, invoiceShare,
                 total, costMicro, inventoryValue));
             priorQuantity[original.Id] = after;
             priorDiscount[original.Id] = checked(priorDiscount.GetValueOrDefault(original.Id) + discount);
             priorTax[original.Id] = checked(priorTax.GetValueOrDefault(original.Id) + tax);
             priorInvoiceDiscount[original.Id] = checked(priorInvoiceDiscount.GetValueOrDefault(original.Id) + invoiceShare);
         }
+        var calculatedReturnTotal = grandTotal;
+        if (request.NegotiatedCreditPaisa is long negotiatedCredit)
+        {
+            if (negotiatedCredit > calculatedReturnTotal)
+            {
+                throw AppException.Validation(
+                    "negotiated_credit_invalid",
+                    $"Negotiated return credit cannot exceed the calculated return value of {calculatedReturnTotal} paisa.");
+            }
+
+            var reduction = checked(calculatedReturnTotal - negotiatedCredit);
+            var subtotalReduction = Math.Min(subtotal, reduction);
+            subtotal -= subtotalReduction;
+            reduction -= subtotalReduction;
+            var taxReduction = Math.Min(taxTotal, reduction);
+            taxTotal -= taxReduction;
+            grandTotal = negotiatedCredit;
+        }
+
         var variance = checked(grandTotal - inventoryRemoved);
 
         PaymentMethod? refundMethod = null;
@@ -662,7 +718,7 @@ public sealed class PurchasingService : IPurchasingService
             var item = new PurchaseReturnItem
             {
                 PurchaseReturnId = header.Id, LineNumber = i + 1, PurchaseItemId = plan.Original.Id,
-                ProductId = plan.Product.Id, ProductUnitId = plan.Original.ProductUnitId, ProductBatchId = plan.Original.ProductBatchId,
+                ProductId = plan.Product.Id, ProductUnitId = plan.Original.ProductUnitId, ProductBatchId = plan.Batch?.Id ?? plan.Original.ProductBatchId,
                 ProductNameSnapshot = plan.Original.ProductNameSnapshot, UnitNameSnapshot = plan.Original.UnitNameSnapshot,
                 QuantityMilli = plan.Quantity, BaseQuantityMilli = plan.BaseQuantity, UnitCostPaisa = plan.Original.UnitCostPaisa,
                 GrossCostPaisa = plan.Gross, LineDiscountPaisa = plan.Discount, NetCostPaisa = plan.Net,
@@ -674,9 +730,15 @@ public sealed class PurchasingService : IPurchasingService
             plan.Balance.AverageCostMicroPaisa = WeightedAverageCost.AverageAfterIssue(plan.Balance.QuantityMilli + plan.BaseQuantity,
                 plan.Balance.AverageCostMicroPaisa, plan.BaseQuantity);
             plan.Balance.UpdatedAtUtc = now;
+            if (plan.Batch is not null)
+            {
+                BatchSupport.Issue(plan.Batch, plan.BaseQuantity, now, context.Operator.Id);
+            }
+
             _db.StockMovements.Add(new StockMovement
             {
                 StoreId = context.Store.Id, BranchId = context.Branch.Id, ProductId = plan.Product.Id,
+                ProductBatchId = plan.Batch?.Id,
                 MovementType = StockMovementType.PurchaseReturn, QuantityInMilli = 0, QuantityOutMilli = plan.BaseQuantity,
                 UnitCostMicroPaisa = plan.InventoryUnitCostMicro, TotalCostPaisa = plan.InventoryValue,
                 BalanceAfterMilli = plan.Balance.QuantityMilli, SourceDocumentType = DocumentType.PurchaseReturn,
@@ -802,7 +864,14 @@ public sealed class PurchasingService : IPurchasingService
             purchase.UpdatedAtUtc = now;
             purchase.UpdatedByUserId = context.Operator.Id;
         }
-        PostingSupport.AddAudit(_db, context, "purchase_return.post", nameof(PurchaseReturn), header.Id, $"{returnNumber}: {grandTotal} paisa");
+        PostingSupport.AddAudit(
+            _db,
+            context,
+            "purchase_return.post",
+            nameof(PurchaseReturn),
+            header.Id,
+            $"{returnNumber}: {grandTotal} paisa"
+            + (grandTotal == calculatedReturnTotal ? string.Empty : $" (negotiated; calculated {calculatedReturnTotal})"));
         await _db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new PurchaseReturnResultDto(header.Id, returnNumber, purchase.DocumentNumber, grandTotal, credit,
@@ -991,11 +1060,25 @@ public sealed class PurchasingService : IPurchasingService
         original.Status = ReturnStatus.Reversed;
 
         var productIds = originalItems.Select(item => item.ProductId).Distinct().ToList();
+        var originalProducts = await _db.Products
+            .Where(item => item.StoreId == context.Store.Id && productIds.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, cancellationToken);
         var balances = await _db.StockBalances
             .Where(balance => balance.BranchId == context.Branch.Id && productIds.Contains(balance.ProductId))
             .ToDictionaryAsync(balance => balance.ProductId, cancellationToken);
         foreach (var originalItem in originalItems)
         {
+            ProductBatch? batch = null;
+            if (originalItem.ProductBatchId is { } originalBatchId)
+            {
+                batch = await BatchSupport.FindAsync(_db, context.Branch.Id, originalItem.ProductId, originalBatchId, cancellationToken)
+                    ?? throw AppException.Conflict("batch_not_found", "The original purchase-return batch was not found.");
+            }
+            else if (originalProducts.TryGetValue(originalItem.ProductId, out var originalProduct) && originalProduct.IsBatchTracked)
+            {
+                throw AppException.Conflict("batch_history_missing", "The original purchase-return line has no batch record.");
+            }
+
             if (!balances.TryGetValue(originalItem.ProductId, out var balance))
             {
                 balance = new StockBalance
@@ -1009,6 +1092,11 @@ public sealed class PurchasingService : IPurchasingService
                 };
                 _db.StockBalances.Add(balance);
                 balances[originalItem.ProductId] = balance;
+            }
+
+            if (batch is not null)
+            {
+                BatchSupport.Restore(batch, originalItem.BaseQuantityMilli, now, context.Operator.Id);
             }
 
             var newAverage = WeightedAverageCost.ApplyReceipt(
@@ -1050,6 +1138,7 @@ public sealed class PurchasingService : IPurchasingService
                 StoreId = context.Store.Id,
                 BranchId = context.Branch.Id,
                 ProductId = originalItem.ProductId,
+                ProductBatchId = batch?.Id,
                 MovementType = StockMovementType.PurchaseReturnReversal,
                 QuantityInMilli = originalItem.BaseQuantityMilli,
                 QuantityOutMilli = 0,
@@ -1272,9 +1361,23 @@ public sealed class PurchasingService : IPurchasingService
                 throw AppException.Validation("product_not_stock_tracked", $"{product.Name} is not stock-tracked and cannot be purchased into inventory.");
             }
 
+            var batchNumber = Clean(line.BatchNumber);
             if (product.IsBatchTracked)
             {
-                throw AppException.Validation("batch_tracking_not_supported", "Batch-tracked purchases are not enabled in this release.");
+                if (batchNumber is null || batchNumber.Length > 64)
+                {
+                    throw AppException.Validation("batch_number_required", $"A batch number (up to 64 characters) is required for {product.Name}.");
+                }
+
+                if (product.IsExpiryTracked && line.ExpiryDate is null)
+                {
+                    throw AppException.Validation("expiry_date_required", $"An expiry date is required for {product.Name}.");
+                }
+
+                if (line.ManufacturingDate is not null && line.ExpiryDate is not null && line.ExpiryDate < line.ManufacturingDate)
+                {
+                    throw AppException.Validation("expiry_date_invalid", "Expiry date cannot be before the manufacturing date.");
+                }
             }
 
             ProductUnit? productUnit;
@@ -1320,7 +1423,8 @@ public sealed class PurchasingService : IPurchasingService
                 throw AppException.Validation("quantity_invalid", "The quantity is too small after unit conversion.");
             }
 
-            resolved.Add(new ResolvedPurchaseLine(product, productUnit, unit, line.QuantityMilli, baseQuantity, line.UnitCostPaisa, line.LineDiscountPaisa));
+            resolved.Add(new ResolvedPurchaseLine(product, productUnit, unit, line.QuantityMilli, baseQuantity, line.UnitCostPaisa, line.LineDiscountPaisa,
+                batchNumber, line.ManufacturingDate, line.ExpiryDate));
         }
 
         return resolved;
@@ -1351,7 +1455,10 @@ public sealed class PurchasingService : IPurchasingService
         long QuantityMilli,
         long BaseQuantityMilli,
         long UnitCostPaisa,
-        long LineDiscountPaisa);
+        long LineDiscountPaisa,
+        string? BatchNumber,
+        DateOnly? ManufacturingDate,
+        DateOnly? ExpiryDate);
 
     private sealed record ResolvedTender(
         TenderRequest Request,

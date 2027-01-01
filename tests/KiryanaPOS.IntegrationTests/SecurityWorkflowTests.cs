@@ -476,6 +476,8 @@ public sealed class SecurityWorkflowTests
             builder.Services.AddScoped<ICashService, CashService>();
             builder.Services.AddScoped<IReportService, ReportService>();
             builder.Services.AddScoped<IBackupService, BackupService>();
+            builder.Services.AddScoped<IPrintService, PrintService>();
+            builder.Services.AddScoped<ISystemManagementService, SystemManagementService>();
             var app = builder.Build();
             app.UseRouting();
             app.Use(async (http, next) =>

@@ -216,7 +216,9 @@ public sealed class CatalogService : ICatalogService
                 product.BrandId is { } brandId ? brands.GetValueOrDefault(brandId) : null,
                 null,
                 units.GetValueOrDefault(product.BaseUnitId)?.Name ?? "Unit",
-                units.GetValueOrDefault(product.BaseUnitId)?.Symbol ?? string.Empty));
+                units.GetValueOrDefault(product.BaseUnitId)?.Symbol ?? string.Empty,
+                product.IsBatchTracked,
+                product.IsExpiryTracked));
         }
 
         return result;
@@ -246,6 +248,24 @@ public sealed class CatalogService : ICatalogService
         if (request.TaxRateBasisPoints is < 0 or > 10_000)
         {
             throw AppException.Validation("tax_rate_invalid", "Tax rate must be between 0 and 10000 basis points.");
+        }
+
+        if (request.IsExpiryTracked && !request.IsBatchTracked)
+        {
+            throw AppException.Validation("expiry_requires_batch", "Expiry tracking requires batch tracking.");
+        }
+
+        if (request.Id is null && request.OpeningQuantityMilli > 0 && request.IsBatchTracked)
+        {
+            if (string.IsNullOrWhiteSpace(request.OpeningBatchNumber))
+            {
+                throw AppException.Validation("batch_number_required", "Opening stock for a batch-tracked product requires a batch number.");
+            }
+
+            if (request.IsExpiryTracked && request.OpeningExpiryDate is null)
+            {
+                throw AppException.Validation("expiry_date_required", "Opening stock for an expiry-tracked product requires an expiry date.");
+            }
         }
 
         var initialBarcode = request.Barcode?.Trim();
@@ -321,8 +341,8 @@ public sealed class CatalogService : ICatalogService
                 Sku = sku,
                 Name = name,
                 IsStockTracked = true,
-                IsBatchTracked = false,
-                IsExpiryTracked = false,
+                IsBatchTracked = request.IsBatchTracked,
+                IsExpiryTracked = request.IsExpiryTracked,
                 TaxRateBasisPoints = request.TaxRateBasisPoints,
                 IsActive = request.IsActive,
                 CreatedAtUtc = now,
@@ -410,10 +430,27 @@ public sealed class CatalogService : ICatalogService
                 };
                 _db.StockAdjustments.Add(adjustment);
 
+                ProductBatch? openingBatch = null;
+                if (product.IsBatchTracked)
+                {
+                    openingBatch = await BatchSupport.GetOrCreateForReceiptAsync(
+                        _db,
+                        context.Branch.Id,
+                        product,
+                        request.OpeningBatchNumber,
+                        request.OpeningManufacturingDate,
+                        request.OpeningExpiryDate,
+                        now,
+                        context.Operator.Id,
+                        cancellationToken);
+                    BatchSupport.Receive(openingBatch, request.OpeningQuantityMilli, now, context.Operator.Id);
+                }
+
                 var item = new StockAdjustmentItem
                 {
                     StockAdjustmentId = adjustment.Id,
                     ProductId = product.Id,
+                    ProductBatchId = openingBatch?.Id,
                     QuantityMilli = request.OpeningQuantityMilli,
                     UnitCostMicroPaisa = checked(request.OpeningUnitCostPaisa * WeightedAverageCost.MicroPaisaPerPaisa),
                     TotalCostPaisa = openingTotalCost,
@@ -431,6 +468,7 @@ public sealed class CatalogService : ICatalogService
                     StoreId = context.Store.Id,
                     BranchId = context.Branch.Id,
                     ProductId = product.Id,
+                    ProductBatchId = openingBatch?.Id,
                     MovementType = StockMovementType.Opening,
                     QuantityInMilli = request.OpeningQuantityMilli,
                     QuantityOutMilli = 0,
@@ -494,6 +532,19 @@ public sealed class CatalogService : ICatalogService
             product.BrandId = request.BrandId;
             product.TaxRateBasisPoints = request.TaxRateBasisPoints;
             product.IsActive = request.IsActive;
+            if (product.IsBatchTracked != request.IsBatchTracked || product.IsExpiryTracked != request.IsExpiryTracked)
+            {
+                var hasBatchHistory = await _db.ProductBatches.AnyAsync(item => item.ProductId == product.Id, cancellationToken)
+                    || await _db.StockMovements.AnyAsync(item => item.ProductId == product.Id, cancellationToken);
+                if (hasBatchHistory)
+                {
+                    throw AppException.Validation("tracking_change_blocked", "Batch or expiry tracking cannot be changed after stock activity exists for the product.");
+                }
+
+                product.IsBatchTracked = request.IsBatchTracked;
+                product.IsExpiryTracked = request.IsExpiryTracked;
+            }
+
             product.UpdatedAtUtc = now;
             product.UpdatedByUserId = context.Operator.Id;
 

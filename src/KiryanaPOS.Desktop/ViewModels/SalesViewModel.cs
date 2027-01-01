@@ -4,6 +4,7 @@ using System.Net;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KiryanaPOS.Contracts.Common;
+using KiryanaPOS.Contracts.Printing;
 using KiryanaPOS.Contracts.Sales;
 using KiryanaPOS.Desktop.Services;
 
@@ -249,14 +250,21 @@ public partial class SalesViewModel : PageViewModel
     private Task PrintReceiptAsync() => RunAsync(async () =>
     {
         if (_detail is null) return;
+        var job = await Api.CreatePrintJobAsync(new CreatePrintJobRequest("SaleReceipt", _detail.Id));
         var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "KiryanaPOS", "Receipts");
         Directory.CreateDirectory(directory);
         var safeName = string.Concat(_detail.DocumentNumber.Select(character => char.IsLetterOrDigit(character) || character is '-' or '_' ? character : '_'));
-        var path = Path.Combine(directory, $"{safeName}.html");
-        await File.WriteAllTextAsync(path, BuildReceiptHtml(_detail));
+        var path = Path.Combine(directory, $"{safeName}-{job.Id:N}.html");
+        await File.WriteAllTextAsync(path, AddAutoPrintScript(job.Payload));
+        await Api.UpdatePrintJobStatusAsync(job.Id, new UpdatePrintJobStatusRequest("Printing"));
         Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
         ShowStatusKey("Sales.ReceiptOpened", path);
     });
+
+    private static string AddAutoPrintScript(string html) =>
+        html.Contains("window.print", StringComparison.OrdinalIgnoreCase)
+            ? html
+            : html.Replace("</body>", "<script>window.addEventListener('load',()=>window.print());</script></body>", StringComparison.OrdinalIgnoreCase);
 
     private static string BuildReceiptHtml(SaleDetailDto sale)
     {

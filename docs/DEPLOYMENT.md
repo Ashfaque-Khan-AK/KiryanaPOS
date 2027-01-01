@@ -18,10 +18,12 @@ Launch KiryanaPOS from the Start menu or run `Start-KiryanaPOS.ps1` in the packa
 
 The API creates the configured database under its content root. Keep `App_Data` and logs in an access-controlled local directory. Preserve a tested copy of the database before applying manual migrations or operating-system maintenance.
 
+Backup policy is configuration-driven under `Backup:*` in `src/KiryanaPOS.Api/appsettings.json`: `Directory` (default `backups`), `ScheduleEnabled`, `ScheduleIntervalMinutes`, `RetentionDays`, `RetentionCount` and optional `EncryptionKey` (AES-256-GCM). Leave `EncryptionKey` empty for unencrypted local backups or set a strong passphrase stored separately from backup files; encrypted backups require that key for restore. Retention protects pre-restore safety backups. Verify scheduled/encrypted backup and restore on a copy before production use.
+
 ## LAN status
 
-LAN client deployment is not supported yet. Do not change the API binding to a LAN interface. TLS, device trust, rate limiting, concurrent terminal acceptance and connection recovery remain unfinished.
+LAN client deployment is not supported yet. The API binds to `127.0.0.1:5187`, startup rejects non-loopback configured URLs and runtime requests from non-loopback remote addresses return `403 loopback_only`. Do not change the binding to a LAN interface. TLS, device trust enforcement, network rate limiting, concurrent terminal acceptance and connection recovery remain unfinished.
 
 ## Release checks
 
-Build with `dotnet build KiryanaPOS.sln -c Release`; run the full suite with `dotnet test KiryanaPOS.sln -c Release`. Record exact results in `docs/TEST_RESULTS.md`. Printer output, backup/restore, localization, non-loopback rejection and published-package launch checks must be recorded separately before release.
+Build with `dotnet build KiryanaPOS.sln -c Release`; run the full suite with `dotnet test KiryanaPOS.sln -c Release` (currently 40 unit + 71 integration = 111 tests). Record exact results in `docs/TEST_RESULTS.md`. Printer output, target-hardware backup/restore drill, GUI/RTL localization smoke, genuine two-machine non-loopback rejection and published-package launch checks must be recorded separately before release.

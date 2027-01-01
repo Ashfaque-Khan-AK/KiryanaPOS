@@ -8,7 +8,7 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 | 002 | Clean Architecture with six source projects | Accepted & implemented |
 | 003 | .NET 10 LTS and pinned SDK/toolchain | Accepted & implemented |
 | 004 | Avalonia 12.2.2 + CommunityToolkit.Mvvm for Desktop | Accepted & implemented; fallback noted |
-| 005 | SQLite host-only access; loopback API by default | Accepted & implemented; LAN policy open |
+| 005 | SQLite host-only access; loopback API by default | Accepted & implemented with startup URL guard and runtime non-loopback rejection; LAN policy open |
 | 006 | EF Core 10 + SQLite, WAL, immediate write transactions | Accepted & implemented |
 | 007 | UUIDv7 application-generated identifiers | Accepted & implemented |
 | 008 | Scaled integer money, quantity and costing; no decimal/float persistence | Accepted & implemented |
@@ -17,12 +17,12 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 | 011 | Base types, audit foreign keys and RowVersion concurrency | Accepted & implemented |
 | 012 | Soft deletion for masters, never for transactions | Accepted & implemented |
 | 013 | Immutable posted records enforced by ORM and SQLite triggers | Accepted & implemented |
-| 014 | Weighted-average perpetual inventory; every change is a StockMovement | Accepted & implemented in schema/math and current workflows (purchases, purchase returns, sales, sale returns, opening stock, adjustments/counts, inter-branch transfers); batch/expiry allocation deferred |
+| 014 | Weighted-average perpetual inventory; every change is a StockMovement | Accepted & implemented in schema/math and workflows (purchases, purchase returns, sales, sale returns, opening stock, adjustments/counts, inter-branch transfers, batch/expiry FEFO) |
 | 015 | Transaction-bound document numbering with rollback safety | Accepted & implemented |
 | 016 | Double-entry journals and party subledgers tied to control accounts | Accepted & implemented for current workflows including transfers through `1210`, standalone payment reversal, expense reversal and purchase-return reversal |
 | 017 | Sales/purchase settlement model: Paid + AdvanceApplied + Credit | Accepted & implemented in schema and workflows |
 | 018 | One unified Payments table plus CashTransactions for cash methods | Accepted & implemented |
-| 019 | Historical document snapshots and configurable localized resources | Accepted & implemented in schema; snapshot population in workflows; receipt template schema pending |
+| 019 | Historical document snapshots and configurable localized resources | Accepted & implemented: snapshots populated in workflows; receipt templates and durable print jobs implemented; translation/override administration still deferred |
 | 020 | Integer basis-point tax and rounding rules | Working defaults implemented (tax-exclusive sales; purchase tax capitalized; per-line tax); final tax model open |
 | 021 | Decimal-free weighted-average cost with purchase-return variance | Accepted & implemented in schema/math/workflow; final variance/refund policy needs accountant sign-off |
 | 022 | Dependency licence gate: MIT/Apache-2.0/BSD only, no paid controls | Accepted & verified |
@@ -33,15 +33,19 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 | 027 | Password hashing and local bearer-session authentication | Accepted & implemented; LAN transport remains open |
 | 028 | Tax scope, inclusive/exclusive pricing and tax accounts | Open |
 | 029 | Chart-of-accounts codes and variance/cash-over-short classification | Seeded working defaults; accountant sign-off open |
-| 030 | Backup/restore automation and encryption at rest | Manual verified backup/restore implemented; scheduling/retention/encryption open |
-| 031 | Receipt template JSON format and print transports | Open |
+| 030 | Backup/restore automation and encryption at rest | Accepted & implemented: verified manual/scheduled backups, retention, optional AES-256-GCM encryption and pre-restore protection; target-hardware restore drill still release acceptance |
+| 031 | Receipt template JSON format and print transports | Accepted & implemented for HTML/JSON placeholder templates and durable print jobs; physical printer/spooler transport remains environment acceptance |
 | 032 | Sync architecture and PostgreSQL migration strategy | Future/deferred |
 | 033 | First-run Owner setup and idempotent baseline seed | Accepted & implemented |
 | 034 | Cash-drawer availability guard and close-session negative-cash rule | Accepted & implemented |
-| 035 | Sale-return refund/credit and restock policy | Accepted & implemented; credit-sale cash-refund policy open |
+| 035 | Sale-return refund/credit and restock policy | Accepted & implemented: capped external refunds, excess customer credit, batch-restocked returns |
 | 036 | Desktop shell caching, bootstrap refresh, connection banner and localization | Accepted & implemented |
 | 037 | Held bills and full sale reversal | Accepted & implemented |
-| 038 | Purchase returns at current weighted average with `4300` variance posting | Accepted & implemented; final variance policy open |
+| 038 | Purchase returns at current weighted average with `4300` variance posting | Accepted & implemented including negotiated credits/refund cap/reversal; final variance classification needs accountant sign-off |
+| 039 | Batch/expiry tracking with FEFO allocation | Accepted & implemented across receipts, issues, returns, adjustments, counts and transfers |
+| 040 | Desktop transport retry with stable idempotency keys | Accepted & implemented with unit tests |
+| 041 | Local device registration and durable in-app notification logs | Accepted & implemented (local attribution only; external channels rejected; LAN trust enforcement still open) |
+| 042 | Stock/slow-moving/expiry reports | Accepted & implemented in API, desktop and CSV export |
 
 ---
 
@@ -79,7 +83,7 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 **Context:** SQLite is ideal for a single-PC offline POS but unsafe when multiple machines open the same file on a network share. LAN terminals need concurrency control.
 
-**Decision:** Only the host API process opens the SQLite file. Desktop terminals talk HTTP to the API. Default API binding is `http://127.0.0.1:5187` (loopback). Authentication and API permissions are implemented, but LAN binding (`0.0.0.0` or a specific LAN IP) remains deferred until TLS/trust, device enrollment and firewall/deployment guidance are in place. Desktop `ApiClient` defaults to the same local URL and honors `KIRYANA_API_URL`.
+**Decision:** Only the host API process opens the SQLite file. Desktop terminals talk HTTP to the API. Default API binding is `http://127.0.0.1:5187` (loopback). Startup rejects any configured non-loopback `Urls`, and runtime middleware rejects non-loopback remote IPs with `403 loopback_only`. Authentication and API permissions are implemented, but LAN binding (`0.0.0.0` or a specific LAN IP) remains forbidden until TLS/trust, device trust enforcement and firewall/deployment guidance are in place. Desktop `ApiClient` defaults to the same local URL and honors `KIRYANA_API_URL`.
 
 **Consequences:** Single-PC mode works fully offline today (API + desktop application). LAN mode requires host startup plus auth work before exposing the service. Never place the DB file on SMB/NFS.
 
@@ -139,9 +143,9 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 ### ADR-014: Weighted-average perpetual inventory
 
-**Decision:** Maintain branch/product `StockBalances` (quantity, average cost, reorder level) updated only alongside a `StockMovement`. Purchases/openings/returns-in use actual cost or original sale cost; issues and purchase returns use current average; sale returns restore original cost; stock adjustments/counts and transfers use current weighted-average cost. No negative stock. Algorithm implemented in `WeightedAverageCost` and unit-tested; product opening stock, purchases, purchase returns, sales, sale returns, stock adjustments, physical counts and inter-branch transfer dispatch/receive post stock movements atomically with checks. Transfers between branches use `1210 Inventory In Transit` until receipt. Batch/expiry-tracked lines are rejected with `batch_tracking_not_supported`.
+**Decision:** Maintain branch/product `StockBalances` (quantity, average cost, reorder level) updated only alongside a `StockMovement`. Purchases/openings/returns-in use actual cost or original sale cost; issues and purchase returns use current average; sale returns restore original cost; stock adjustments/counts and transfers use current weighted-average cost. No negative stock. Algorithm implemented in `WeightedAverageCost` and unit-tested; product opening stock, purchases, purchase returns, sales, sale returns, stock adjustments, physical counts and inter-branch transfer dispatch/receive post stock movements atomically with checks. Transfers between branches use `1210 Inventory In Transit` until receipt. Batch/expiry-tracked products maintain per-branch `ProductBatches` quantities alongside movements, with FEFO allocation and explicit batch selection preserved through returns, reversals, adjustments, counts and transfers (ADR-039).
 
-**Consequences:** Real-time COGS/inventory value without layers; purchase returns can create price variance. Batch/expiry tracking is additive and does not replace product-level valuation. Workflow layer enforces transactionality and stock checks for implemented postings.
+**Consequences:** Real-time COGS/inventory value without layers; purchase returns can create price variance. Batch/expiry tracking is additive and does not replace product-level valuation. Workflow layer enforces transactionality, stock checks and batch consistency for implemented postings.
 
 ### ADR-015: Transaction-bound document numbering
 
@@ -169,9 +173,9 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 ### ADR-019: Historical document snapshots and localized resources
 
-**Decision:** Transaction lines store product name, unit name, barcode, conversion factors, price/cost, tax rate and amounts at time of posting; documents store document numbers and optional document-number snapshots in downstream rows (`StockMovements`, ledgers, `CashTransactions`, `PrintJobs`). `ReceiptTemplates.TemplateBody` is JSON, keyed by language and document type; `PrintJobs` stores rendered payload. `ProductTranslations` and `LocalizedResources` hold translations/overrides.
+**Decision:** Transaction lines store product name, unit name, barcode, conversion factors, price/cost, tax rate and amounts at time of posting; documents store document numbers and optional document-number snapshots in downstream rows (`StockMovements`, ledgers, `CashTransactions`, `PrintJobs`). `ReceiptTemplates.TemplateBody` stores either an HTML body or JSON `{"body":"..."}` with `{{Placeholder}}` tokens, keyed by language and document type; `PrintJobs` stores the fully rendered HTML payload, status/attempt history, copies, printer name and optional trusted-device link. `ProductTranslations` and `LocalizedResources` hold translations/overrides for future administration.
 
-**Consequences:** Reprints and history remain accurate after master edits; implemented workflow lines populate product/unit price/cost/tax snapshots and documents store readable numbers. Desktop text uses embedded catalogs; receipt template JSON schema/versioning and printing remain open.
+**Consequences:** Reprints and history remain accurate after master edits; implemented workflow lines populate product/unit price/cost/tax snapshots and documents store readable numbers. Desktop text uses embedded catalogs; receipt templates/durable print rendering are implemented, while physical print transport and translation/override administration remain deferred.
 
 ### ADR-020: Integer basis-point tax and rounding **[partially open]**
 
@@ -183,7 +187,7 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 **Decision:** Purchases capitalize actual cost (including non-recoverable tax and allocated invoice discounts); sales/purchase returns issue at current weighted-average cost except sale returns that restock at original sale cost. Purchase return header stores `InventoryValueRemovedPaisa` at current average and `PurchasePriceVariancePaisa = GrandTotalPaisa - InventoryValueRemovedPaisa`. Checks enforce all formulas.
 
-**Consequences:** Economic cost differences from supplier returns are transparent. System account `4300` Purchase Price Variance is seeded as a working default; purchase-return posting is implemented and tested (ADR-038) while final classification needs accountant sign-off (ADR-029).
+**Consequences:** Economic cost differences from supplier returns are transparent, including negotiated supplier credits that reduce the credit below the calculated return value and therefore change `GrandTotal`/variance directly. System account `4300` Purchase Price Variance is seeded as a working default; purchase-return posting is implemented and tested (ADR-038) while final classification needs accountant sign-off (ADR-029).
 
 ### ADR-022: Dependency licence gate
 
@@ -233,13 +237,17 @@ See ADR-020. Needs product owner/accountant input: sales tax registration, rate(
 
 **Implemented working defaults:** Seed system accounts `1000`-`6400` listed in `BUSINESS_RULES.md` section 13.2, including `4300` Purchase Price Variance and `5200` Cash Over/Short treated as an expense-normal account for shortages and credit for overages. These codes/names are active seed defaults so current workflows can post balanced journals; final classification/renumbering still needs store/accountant approval.
 
-### ADR-030: Backup/restore and encryption at rest **[PROPOSED/OPEN]**
+### ADR-030: Backup/restore, scheduling, retention and encryption **[ACCEPTED & IMPLEMENTED]**
 
-**Implemented (manual):** `BackupService` uses the SQLite online backup API to a configured `Backup:Directory` (default `backups` next to the database), verifies SHA-256, records `BackupHistories` and checks path containment. Restore requires a Verified/Completed backup, always creates a `PreRestore` safety backup first, closes connections/pools, restores through the SQLite backup API, re-runs migrations, clears the EF tracker, re-ensures history rows and writes a `backup.restore` audit entry. `Backup_and_restore` integration coverage passes. **Open:** scheduled backups, retention policy and encryption at rest (BitLocker vs SQLCipher licensing/compatibility review).
+**Decision:** `BackupService` uses the SQLite online backup API to a configured `Backup:Directory` (default `backups` next to the database), verifies SHA-256, records `BackupHistories` and checks path containment. Restore requires a Verified/Completed backup, always creates a `PreRestore` safety backup first, closes connections/pools, restores through the SQLite backup API, re-runs migrations, clears the EF tracker, re-ensures history rows and writes a `backup.restore` audit entry. Policy is configuration-driven under `Backup:*`: `ScheduleEnabled`, `ScheduleIntervalMinutes`, `RetentionDays`, `RetentionCount` and optional `EncryptionKey`. `BackupSchedulerService` polls the shared due-check path; manual and scheduled backups use one implementation. Retention prunes expired/non-retained backups while protecting pre-restore source backups. When `EncryptionKey` is configured, backup files are written with an authenticated AES-256-GCM chunked envelope (`.enc`); restore requires the matching key (`backup_encryption_key_missing` otherwise) and pre-restore backups inherit encryption when configured. `GET /api/backups/policy` and `POST /api/backups/scheduled/run` expose policy/due execution.
 
-### ADR-031: Receipt template format and print transports **[OPEN]**
+**Consequences:** Backups are protected in transit/at rest if the operator configures and separately safeguards `Backup:EncryptionKey`; losing the key makes encrypted backups unrecoverable. A manual/automated backup/restore/retention/encryption round-trip is covered; target-hardware restore drills remain release acceptance.
 
-`ReceiptTemplates.TemplateBody` is JSON (default `{}`), `PaperWidthMm` 58 or 80, per language/document type. Proposed schema: versioned layout document with header/footer, sections, field/column list, widths/alignment, conditional text, QR/barcode slots; rendered payload persisted in `PrintJobs`. Print transports: Windows print spooler, ESC/POS over USB/network/serial for thermal printers, or browser/PDF fallback. Needs decision before receipt work. Current desktop receipt view is an on-screen summary; `PrintJobs`/template rendering are not used yet.
+### ADR-031: Receipt templates and durable print jobs **[ACCEPTED & IMPLEMENTED; PHYSICAL TRANSPORT PENDING]**
+
+**Decision:** `ReceiptTemplates` stores code, name, document type (`SaleReceipt`, `SaleReturnReceipt`, `PurchaseReceipt`, `PaymentReceipt`), active language, `PaperWidthMm` (58 or 80), header/footer overrides and `TemplateBody` as HTML or JSON `{"body":"<html...>"}` with `{{Placeholder}}` tokens for store/document/party/totals/items/payments. Default templates are unique per store/document type/language. `PrintService` renders the selected/default template using current document snapshots into a persisted `PrintJob` (rendered payload up to 16,000 chars, copies 1–10, optional printer name/trusted device, language) with status transitions `Pending -> Printing/Printed/Failed/Cancelled` and `Failed -> Pending/Printing/Printed/Cancelled`, attempt counts and error text. Jobs store the document number snapshot and rendered payload for reprint/audit. The desktop creates a durable job for completed sales, persists its rendered payload and opens the receipt file after marking `Printing`; Settings manages templates/jobs.
+
+**Consequences:** Reprints do not depend on mutating source documents and print failures are auditable/retryable. Physical transport (Windows spooler/ESC-POS) and printer output verification including Urdu/Sindhi shaping remain target-hardware acceptance items; JSON schema versioning beyond `{"body":...}` is intentionally minimal and additive.
 
 ### ADR-032: Sync architecture **[DEFERRED]**
 
@@ -259,9 +267,9 @@ Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUID
 
 ### ADR-035: Sale-return refund/credit and restock policy
 
-**Decision:** `CreateSaleReturnAsync` references the original posted sale/items and validates cumulative returned quantity (including prior returns) against original quantity, converts return quantity using the original line snapshot, prorates original line discount and invoice discount share across partial returns (remaining share on the last return), recomputes tax from the original rate on discounted net, and requires non-batch-tracked products (`batch_tracking_not_supported`). `RestockInventory` restores stock at original sale cost and reverses COGS when true and product is stock-tracked; false writes no stock movement and restores no cost. External refunds are capped to `min(sale.GrandTotal, sale.PaidTotal + sale.AdvanceApplied) - priorPostedRefunds`; the remainder becomes customer credit (or is rejected for walk-in with `refund_exceeds_paid_amount`). `RefundMethodId` present refunds up to the remaining paid capacity via a `SaleRefund` payment (cash requires open session and drawer cash); omitted `RefundMethodId` credits the full return value to the identified customer (`walk_in_refund_required` for walk-in). Both values are stored with `GrandTotal = Refunded + Credit`; sequential partial returns and partial-paid credit sales are integration-tested.
+**Decision:** `CreateSaleReturnAsync` references the original posted sale/items and validates cumulative returned quantity (including prior returns) against original quantity, converts return quantity using the original line snapshot, prorates original line discount and invoice discount share across partial returns (remaining share on the last return), recomputes tax from the original rate on discounted net, and handles batch-tracked products by restoring each sold batch allocation for restocked lines. `RestockInventory` restores stock at original sale cost and reverses COGS when true and product is stock-tracked; false writes no stock movement and restores no cost. External refunds are capped to `min(sale.GrandTotal, sale.PaidTotal + sale.AdvanceApplied) - priorPostedRefunds`; the remainder becomes customer credit (or is rejected for walk-in with `refund_exceeds_paid_amount`). `RefundMethodId` present refunds up to the remaining paid capacity via a `SaleRefund` payment (cash requires open session and drawer cash); omitted `RefundMethodId` credits the full return value to the identified customer (`walk_in_refund_required` for walk-in). Both values are stored with `GrandTotal = Refunded + Credit`; sequential partial returns and partial-paid credit sales are integration-tested.
 
-**Consequences:** Callers choose either external refund or customer credit, not both; walk-ins must use an external refund method. API and desktop support the full policy with cumulative quantity limits and immutable posted returns. Refunding an unpaid credit sale in cash is an open policy risk because the return credits the receivable and the refund creates a new receivable while paying cash; a future policy should cap/route credit-sale refunds to the customer account (see `KNOWN_ISSUES.md`).
+**Consequences:** Callers choose either external refund or customer credit, not both; walk-ins must use an external refund method. API and desktop support the full policy with cumulative quantity limits, immutable posted returns and batch-aware restock/cross-batch returns. Refunding an unpaid credit sale in cash is bounded by the capped paid/advance capacity, so unpaid credit is never refunded externally.
 
 ### ADR-036: Desktop shell caching, refresh, connection banner and localization
 
@@ -277,9 +285,9 @@ Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUID
 
 ### ADR-038: Purchase returns and weighted-average variance
 
-**Decision:** Purchase returns reference the original purchase/items, validate cumulative returned quantity and cumulative available stock across duplicate product lines, allocate original invoice discount with a final remainder, credit the supplier at original purchase cost/tax, remove inventory at current weighted average, and post the difference `PurchasePriceVariancePaisa` to seeded account `4300`. The return number is allocated inside the transaction and full cumulative return marks the purchase `Reversed`. A return may record `RefundReceived` (credit and/or supplier refund, including cash/bank `SupplierRefund` payment with drawer/cash rules). Posted purchase returns can be reversed through `POST /api/purchase-returns/{id}/reverse` (`purchases.return.reverse`) with mirrored inventory, supplier ledger, journal and refund rows; reversal integration coverage passes.
+**Decision:** Purchase returns reference the original purchase/items, validate cumulative returned quantity and cumulative available stock across duplicate product lines, allocate original invoice discount with a final remainder, credit the supplier at original purchase cost/tax, remove inventory at current weighted average, and post the difference `PurchasePriceVariancePaisa` to seeded account `4300`. Optional `NegotiatedCreditPaisa` must be positive and may not exceed the calculated return value (`negotiated_credit_invalid`); the reduction is applied to header subtotal first and then tax so `GrandTotal = Subtotal + Tax` remains valid, and the negotiated credit becomes the refund cap. The header-subtotal formula was corrected so invoice-discount allocation preserves that check constraint. Batch-tracked purchase lines consume/restore the selected batch on return/reversal. The return number is allocated inside the transaction and full cumulative return marks the purchase `Reversed`. A return may record `RefundReceived` (credit and/or supplier refund, including cash/bank `SupplierRefund` payment with drawer/cash rules) capped by `GrandTotal`. Posted purchase returns can be reversed through `POST /api/purchase-returns/{id}/reverse` (`purchases.return.reverse`) with mirrored inventory/batch, supplier ledger, journal and refund rows.
 
-**Consequences:** Purchase returns never drive stock negative and roll back completely on `insufficient_stock`. Accountant sign-off is still needed for final variance classification and negotiated credits.
+**Consequences:** Purchase returns never drive stock negative and roll back completely on `insufficient_stock`. Negotiated credits are implemented and covered for validation, variance, refund cap, ledger/journal integrity and reversal. Accountant sign-off is still needed for final variance classification only.
 
 ---
 
@@ -292,18 +300,44 @@ Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUID
 - SQLite concurrency test passes with `BEGIN IMMEDIATE` serialization (no manual retry logic required in the test).
 - All 93 restored packages have permissive licences (MIT/Apache-2.0/BSD-3-Clause); zero paid dependencies.
 - Working defaults chosen and implemented: tax-exclusive pricing, purchase tax capitalized into inventory, invoice discounts allocated by line net via largest remainder, `4300` purchase price variance and `5200` cash over/short system accounts seeded, store-wide credit-limit checks, and first-run Owner setup/baseline seed (ADR-033).
-- Sale return policy resolved with capped external refunds: refund capacity is `min(GrandTotal, PaidTotal + AdvanceApplied) - priorRefunds`; excess becomes customer credit and walk-in over-cap returns are rejected; batch-tracked lines rejected; sequential partial returns on partially paid credit sales are integration-tested (ADR-035).
+- Sale return policy resolved with capped external refunds: refund capacity is `min(GrandTotal, PaidTotal + AdvanceApplied) - priorRefunds`; excess becomes customer credit and walk-in over-cap returns are rejected; batch-tracked returns restore sold batches; sequential partial returns on partially paid credit sales are integration-tested (ADR-035).
 - Cash-drawer guard and negative-expected close rule implemented with localized `insufficient_cash`/`cash_drawer_overdrawn` errors and integration tests (ADR-034).
-- Desktop shell behavior verified by Release build, catalog parity validation and automated checks; manual UI smoke of existing screens was recorded earlier, while fresh manual/hardware smoke for newer refund/reversal/transfer/backup controls remains a release acceptance item (ADR-036).
-- Inter-branch transfers, standalone payment reversal, expense reversal, purchase-return reversal, supplier refunds, verified manual backup/restore, HTTP idempotency and bounded SQLite busy retry implemented with integration coverage (resolved in this milestone).
+- Desktop shell behavior verified by Release build, catalog parity validation and automated checks; manual UI smoke of existing screens was recorded earlier, while fresh manual/hardware smoke for newer batch/refund/reversal/transfer/backup/print/device/notification controls remains a release acceptance item (ADR-036).
+- Inter-branch transfers, standalone payment reversal, expense reversal, purchase-return reversal, supplier refunds, verified manual/scheduled/encrypted backup, batch/expiry/FEFO tracking, durable receipt templates/print jobs, device registration, notification logs, stock/slow-moving/expiry reports, HTTP idempotency with desktop key reuse and bounded SQLite busy retry implemented with integration/unit coverage.
+
+## Additional implementation decisions added in this closure pass
+
+### ADR-039: Batch/expiry tracking and FEFO allocation **[ACCEPTED & IMPLEMENTED]**
+
+**Decision:** Batch/expiry-tracked products require batch numbers on receipt and expiry dates when expiry-tracked. Batch numbers are normalized/compared case-insensitively per branch/product; conflicting manufacturing/expiry metadata is rejected. Receipts create or increment `ProductBatches.ReceivedQuantityMilli`/`RemainingQuantityMilli`; outbound sale, adjustment/count, transfer and purchase-return flows allocate FEFO among active positive batches (earliest expiry first, no-expiry last, oldest received, id tie-break) or consume an explicitly selected batch validated for branch/product/remaining quantity. Sale returns restore the exact batch allocations recorded on the sale movements; purchase-return reversals restore the returned batch; transfer receive creates/receives the matching destination batch and updates the line's batch link. `StockBalances` remains the product-level weighted-average projection; batch quantities never go negative. `GET /api/inventory/batches`, `/api/inventory/batches/report`, `/api/reports/expiry` and desktop inventory/reports expose batch state.
+
+**Consequences:** Batch workflows are transactional and additive over the existing schema without new migrations. Serial/IMEI tracking and promotions/loyalty remain separate deferred features; batch consistency outside posting services is an accepted trigger residual (DB-02).
+
+### ADR-040: Desktop idempotent transport retry **[ACCEPTED & IMPLEMENTED]**
+
+**Decision:** `ApiClient` generates one `Idempotency-Key` per logical mutating command, reuses that key for automatic transport retries/timeouts of the same command, and rotates to a new key for an explicit new user action. GET requests send no key. Transport timeouts map to a stable timeout error and unreachable endpoints to a connection error for localized display; a test seam constructor accepts a custom `HttpMessageHandler`. Server-side middleware retains replay/conflict guarantees.
+
+**Consequences:** Safe retries cannot double-post sales/purchases/returns; tests cover stable-key reuse, timeout mapping, unreachable mapping and GET no-key behavior. Retry policy remains bounded to transport/transient failures; no background queue is introduced.
+
+### ADR-041: Device registration and notification logs **[ACCEPTED & IMPLEMENTED, LOCAL SCOPE]**
+
+**Decision:** Devices are registered through `settings.manage` by normalized uppercase code, upserting an existing active code; active fingerprint conflicts are rejected (`device_fingerprint_conflict`), device types are restricted (`device_type_invalid`), and revocation marks inactive/revoked with timestamp rather than deleting. Devices may be linked to print jobs when active and trusted. Notification logs are durable in-app records only; `InApp` is accepted, `Email`/`Sms` are rejected with `notification_channel_unsupported`, creation requires `settings.manage`, and listing/unread filter/mark-read are scoped to the authenticated recipient under `auth.session`. Both append audit entries.
+
+**Consequences:** Local device attribution and in-app alerts are usable without external services. Device registration is not network trust enforcement; LAN device-trust/TLS remains SEC-04.
+
+### ADR-042: Stock, slow-moving and expiry reports **[ACCEPTED & IMPLEMENTED]**
+
+**Decision:** Stock valuation report returns per-product branch quantity, weighted-average inventory value and reorder status plus total valuation; slow-moving report returns on-hand products with no sales in the requested day window (default 90) including last-sale metadata; expiry/batch report returns expiring, expired and all batches. `reports.profit` protects these endpoints; desktop Reports renders all sections and includes them in CSV export.
+
+**Consequences:** Read models query existing stock/sales/batch tables without new schema; absence of sales history has explicit nullable last-sale metadata.
 
 ## Open decisions summary (must be closed before or during the next milestone)
 
 1. Final tax model and rates (inclusive vs exclusive, recoverable purchase tax, invoice-discount taxable base) (ADR-020/028). Owner: product owner/accountant.
 2. Final chart-of-accounts codes and variance/cash-short classification; working defaults `4300`/`5200` are seeded (ADR-029). Owner: accountant.
-3. Purchase-return final variance classification and negotiated credits (BUSINESS_RULES 8; ADR-021/038). Owner: product owner/accountant.
-4. LAN binding, TLS trust, device enrollment and host hardening before any non-loopback API binding (ADR-005). Owner: technical lead/deployment.
-5. Backup scheduling, retention and encryption at rest (ADR-030). Owner: technical lead.
-6. Receipt template JSON schema/printing integration and printer verification (ADR-031). Owner: product owner/technical lead.
-7. Localized font bundling (Noto Nastaliq Urdu/Sindhi), entity-name translation and catalog coverage for future screens/receipts (ADR-024/036). Owner: UI lead.
-8. Per-branch vs store-wide credit-limit checks, backdated ledger entry policy and batch/expiry allocation policy. Owner: product owner/accountant.
+3. Purchase-return final variance classification (negotiated credits are implemented; final accounting sign-off remains) (BUSINESS_RULES 8; ADR-021/038). Owner: product owner/accountant.
+4. LAN binding, TLS trust, device trust enforcement and host hardening before any non-loopback API binding (ADR-005). Owner: technical lead/deployment.
+5. Target-hardware restore drill for scheduled/encrypted backups and printer/spooler output verification (ADR-030/031). Owner: technical lead/deployment.
+6. Localized font bundling (Noto Nastaliq Urdu/Sindhi) and entity-name translation/override administration (ADR-024/036). Owner: UI lead.
+7. Per-branch vs store-wide credit-limit checks, backdated ledger entry policy, and in-transit transfer cancellation/return / partial receipt policy. Owner: product owner/accountant.
+8. Cloud sync/conflict policy and PostgreSQL migration strategy (ADR-032). Owner: product owner/technical lead.

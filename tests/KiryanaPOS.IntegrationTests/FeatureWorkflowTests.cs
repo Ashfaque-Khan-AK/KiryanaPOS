@@ -99,6 +99,101 @@ public sealed class FeatureWorkflowTests
     }
 
     [Fact]
+    public async Task Negotiated_purchase_return_credit_adjusts_variance_refund_cap_and_reverses_cleanly()
+    {
+        await using var host = await PosTestHost.CreateAsync();
+        var bootstrap = await host.CatalogAsync(service => service.GetBootstrapAsync());
+        var bank = bootstrap.PaymentMethods.Single(item => item.Code == "BANK");
+        var supplier = await host.PartyAsync(service => service.SaveSupplierAsync(
+            new SavePartyRequest(null, null, "Negotiated Credit Supplier", null, null, 1_000_000, true)));
+        var product = await CreateProductAsync(host, bootstrap, "NEG-CREDIT", "PC", 30_000);
+        var purchase = await host.PurchasingAsync(service => service.CreatePurchaseAsync(new CreatePurchaseRequest(
+            supplier.Id,
+            "NEG-INVOICE-1",
+            [new PurchaseLineRequest(product.Id, null, 10_000, 10_000, 0)],
+            0,
+            [],
+            null)));
+        var itemId = purchase.Items.Single().Id;
+
+        var tooHigh = await Assert.ThrowsAsync<AppException>(() => host.PurchasingAsync(service =>
+            service.CreatePurchaseReturnAsync(new CreatePurchaseReturnRequest(
+                purchase.Id,
+                [new PurchaseReturnLineRequest(itemId, 4_000)],
+                "Negotiated above calculated value",
+                null,
+                NegotiatedCreditPaisa: 40_001))));
+        Assert.Equal("negotiated_credit_invalid", tooHigh.Code);
+        await using (var db = host.CreateContext())
+        {
+            Assert.Equal(0, await db.PurchaseReturns.CountAsync());
+            Assert.Equal(100_000, (await db.Suppliers.SingleAsync(item => item.Id == supplier.Id)).BalancePaisa);
+            await AssertJournalIntegrityAsync(db);
+        }
+
+        var negotiated = await host.PurchasingAsync(service => service.CreatePurchaseReturnAsync(
+            new CreatePurchaseReturnRequest(
+                purchase.Id,
+                [new PurchaseReturnLineRequest(itemId, 4_000)],
+                "Restocking fee negotiated",
+                null,
+                NegotiatedCreditPaisa: 35_000)));
+        Assert.Equal(35_000, negotiated.GrandTotalPaisa);
+        Assert.Equal(35_000, negotiated.CreditPaisa);
+        Assert.Equal(0, negotiated.RefundReceivedPaisa);
+        Assert.Equal(40_000, negotiated.InventoryValueRemovedPaisa);
+        Assert.Equal(-5_000, negotiated.PurchasePriceVariancePaisa);
+        await using (var db = host.CreateContext())
+        {
+            Assert.Equal(65_000, (await db.Suppliers.SingleAsync(item => item.Id == supplier.Id)).BalancePaisa);
+            Assert.Equal(60_000, await AccountBalanceAsync(db, "1200"));
+            Assert.Equal(-65_000, await AccountBalanceAsync(db, "2000"));
+            Assert.Equal(5_000, await AccountBalanceAsync(db, "4300"));
+            var ledger = await db.SupplierLedgerEntries.SingleAsync(item =>
+                item.DocumentType == DocumentType.PurchaseReturn && item.DocumentId == negotiated.Id);
+            Assert.Equal(35_000, ledger.DebitPaisa);
+            await AssertJournalIntegrityAsync(db);
+        }
+
+        var reversal = await host.PurchasingAsync(service => service.ReversePurchaseReturnAsync(
+            negotiated.Id,
+            new ReversePurchaseReturnRequest("Supplier corrected negotiation")));
+        Assert.Equal(35_000, reversal.GrandTotalPaisa);
+        await using (var db = host.CreateContext())
+        {
+            Assert.Equal(100_000, (await db.Suppliers.SingleAsync(item => item.Id == supplier.Id)).BalancePaisa);
+            Assert.Equal(100_000, await AccountBalanceAsync(db, "1200"));
+            Assert.Equal(-100_000, await AccountBalanceAsync(db, "2000"));
+            Assert.Equal(0, await AccountBalanceAsync(db, "4300"));
+            await AssertJournalIntegrityAsync(db);
+        }
+
+        await host.PartyAsync(service => service.PaySupplierAsync(
+            new PartyPaymentRequest(supplier.Id, bank.Id, 100_000, "NEG-SUP-PAY", null)));
+        var negotiatedWithRefund = await host.PurchasingAsync(service => service.CreatePurchaseReturnAsync(
+            new CreatePurchaseReturnRequest(
+                purchase.Id,
+                [new PurchaseReturnLineRequest(itemId, 4_000)],
+                "Negotiated with partial refund",
+                null,
+                bank.Id,
+                20_000,
+                "NEG-BANK-REF-1",
+                35_000)));
+        Assert.Equal(35_000, negotiatedWithRefund.GrandTotalPaisa);
+        Assert.Equal(20_000, negotiatedWithRefund.RefundReceivedPaisa);
+        Assert.Equal(15_000, negotiatedWithRefund.CreditPaisa);
+        await using (var db = host.CreateContext())
+        {
+            Assert.Equal(-15_000, (await db.Suppliers.SingleAsync(item => item.Id == supplier.Id)).BalancePaisa);
+            Assert.Equal(60_000, await AccountBalanceAsync(db, "1200"));
+            Assert.Equal(15_000, await AccountBalanceAsync(db, "2000"));
+            Assert.Equal(5_000, await AccountBalanceAsync(db, "4300"));
+            await AssertJournalIntegrityAsync(db);
+        }
+    }
+
+    [Fact]
     public async Task Purchase_return_checks_cumulative_stock_for_duplicate_product_lines_and_rolls_back()
     {
         await using var host = await PosTestHost.CreateAsync();

@@ -1,36 +1,46 @@
 # KiryanaPOS Updated Roadmap
 
-**Status date:** 2026-12-31  
-**Current scope:** Core single-PC store workflows include held sales with captured-price checkout, capped credit-sale refunds, owner-configurable cashier discount ceilings, sale/purchase returns, stock count and inter-branch transfer workflows, supplier refunds, payment/expense/purchase-return reversals, manual backup/restore, report CSV export, journal-backed financial statements, idempotent retries, busy-lock retry, print-ready receipt generation and measured-item spend-to-quantity conversion. Release test gate passed with 100 tests.  
-**Deployment boundary:** Keep the API bound to loopback until the LAN security phase is complete.
+**Status date:** 2027-01-01  
+**Current scope:** Core single-PC store workflows include held sales with captured-price checkout, capped credit-sale refunds, owner-configurable cashier discount ceilings, sale/purchase returns, negotiated purchase-return credits, stock count and inter-branch transfer workflows, batch/expiry/FEFO tracking, supplier refunds, payment/expense/purchase-return reversals, scheduled/encrypted/verified backup with retention, durable receipt templates/print jobs, device registration, in-app notification logs, stock/slow-moving/expiry reports, report CSV export, journal-backed financial statements, idempotent retries including desktop transport key reuse, busy-lock retry, print-ready receipt generation and measured-item spend-to-quantity conversion. Release test gate passed with 111 tests.  
+**Deployment boundary:** Keep the API bound to loopback; startup rejects non-loopback URLs and runtime non-loopback requests return `403 loopback_only` until the LAN security phase is complete.
 
 ## Phase 1 — Close financial and retry policy gaps (complete)
 
 1. Capped credit-sale refunds are verified across full, partial paid and sequential partial-return cases; excess becomes customer credit.
-2. Idempotency replay, key/hash mismatch, invalid key, concurrent request, expiry, in-progress/failed collision and restart persistence are covered by HTTP integration tests.
+2. Idempotency replay, key/hash mismatch, invalid key, concurrent request, expiry, in-progress/failed collision and restart persistence are covered by HTTP integration tests; desktop sends a stable key per command and retries reuse it.
 3. Journal-backed income statement and balance sheet reconcile in integration coverage; multi-product invoice-discount and full-return top-product revenue reconciliation is covered; CSV export includes statement rows.
 4. Per-cashier discount ceilings are implemented and enforced. Negative-stock posting remains blocked by insufficient-stock validation; authorization to allow it is not enabled.
 5. Payment, expense and purchase-return reversals, supplier refund recording, inter-branch transfers and verified backup/restore are implemented with transaction/ledger/stock integration coverage.
 6. Desktop refund/reversal/transfer controls and supporting API endpoints are wired and localized; manual GUI/RTL acceptance remains in Phase 3.
 
-## Phase 2 — Inventory and purchasing completeness
+## Phase 2 — Inventory and purchasing completeness (implemented; hardware acceptance pending)
 
-1. Add product-level batch and expiry controls, approved FEFO allocation policy and batch-level stock consistency. Unit dimensions and measured-item conversion are available; batch/expiry allocation remains unsupported.
-2. Add negotiated purchase-return credits; supplier refund recording is implemented.
-3. Add stock, slow-moving and expiry reports; verify transfer and physical count flows on target hardware (automated transfer coverage passes).
+1. Product-level batch and expiry controls, FEFO allocation and batch-level stock consistency are implemented across posting, reversal, transfer, adjustment, count and report workflows.
+2. Negotiated purchase-return credits and supplier refund recording are implemented with variance/ledger/journal/refund-cap handling and reversal coverage.
+3. Stock valuation/reorder, slow-moving and expiry/batch reports are implemented in API, desktop and CSV export.
+4. Batch/expiry regression coverage and remaining inventory/accounting acceptance on target hardware remain part of the release checklist.
 
 ## Phase 3 — Desktop and release hardening
 
-1. Complete GUI automation and manual acceptance for all pages and RTL languages, including the new transfer/refund/reversal controls.
-2. Add receipt template controls, durable print jobs and Urdu/Sindhi printer verification; the current receipt flow creates print-ready HTML and opens the system print dialog.
-3. Automate backup scheduling/retention, decide encryption-at-rest, run target-hardware restore drills, and exercise the published Windows installer/service startup. Automated backup/restore round-trip passes. Portable package can be refreshed after final verification.
+1. Complete GUI automation and manual acceptance for all pages and RTL languages, including transfer, refund, reversal, batch, device, notification, template and print-job controls.
+2. Durable receipt template and print-job workflows are implemented and tested; physical printer/spooler output and Urdu/Sindhi printer shaping remain environment-dependent acceptance items.
+3. Backup scheduling, retention and optional AES-256-GCM encryption are implemented and automated. Target-hardware restore drills and published Windows installer/service startup acceptance remain open. Portable package can be refreshed after final verification.
+4. Bundled Urdu/Sindhi fonts (for consistent shaping off target-default fonts) remain open.
 
 ## Phase 4 — LAN deployment (security review required)
 
-1. Add TLS, device enrollment/trust, rate limiting and host/firewall hardening; add genuine non-loopback rejection tests.
+1. Add TLS, device enrollment/trust enforcement, rate limiting and host/firewall hardening; add genuine non-loopback network acceptance tests. Current configured-URL and remote-IP loopback guards are implemented, but LAN use is not approved.
 2. Stress-test concurrent terminals on target hardware; bounded SQLite busy retry is implemented and integration-tested, but LAN load validation remains pending. Evaluate PostgreSQL if workload requires it.
-3. Add sync/cloud only if separately approved.
+3. Add sync/cloud only if separately approved; `Sync*` tables remain dormant.
+
+## Deferred by explicit policy/scope decision
+
+- In-transit transfer cancellation/return and partial transfer receipt.
+- Entity-name translation management and store-defined localized resource overrides.
+- Cloud sync/conflict policy and PostgreSQL migration strategy.
+- Full audit before/after JSON/correlation coverage and additional SQLite triggers for service-level invariants.
+- Pinning/localizing every remaining hardware integration (certified scanner/weighing scale/barcode label printer).
 
 ## Verification gate
 
-Every release candidate must pass `dotnet build KiryanaPOS.sln -c Release` and `dotnet test KiryanaPOS.sln -c Release`, then complete the hardware checklist in [TESTING.md](TESTING.md). Do not claim LAN support until Phase 4 passes review and verification.
+Every release candidate must pass `dotnet restore KiryanaPOS.sln`, `dotnet build KiryanaPOS.sln -c Release` and `dotnet test KiryanaPOS.sln -c Release`, then complete the hardware checklist in [TESTING.md](TESTING.md). Do not claim LAN support until Phase 4 passes review and verification.

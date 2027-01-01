@@ -294,6 +294,122 @@
               </StackPanel>
             </Border>
           </Grid>
+
+          <Border Classes="card">
+            <StackPanel Spacing="10">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <loc:LocalizedText Key="Reports.StockReport" Classes="sectionTitle" />
+                <TextBlock Grid.Column="1" Text="{Binding StockTotalValue}" FontWeight="SemiBold" />
+              </Grid>
+              <Grid ColumnDefinitions="1.5*,0.9*,0.9*,0.9*,1*,0.9*,0.7*" ColumnSpacing="8" Margin="4,0">
+                <loc:LocalizedText Grid.Column="0" Key="Common.Name" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="1" Key="Products.Sku" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="2" Key="Common.Quantity" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="3" Key="Reports.AverageCost" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="4" Key="Products.Value" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="5" Key="Products.ReorderLevel" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="6" Key="Common.Status" Classes="colHeader" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding StockRows}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:StockReportRow">
+                    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="4,7">
+                      <Grid ColumnDefinitions="1.5*,0.9*,0.9*,0.9*,1*,0.9*,0.7*" ColumnSpacing="8">
+                        <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{Binding Sku}" FontSize="12.5" Classes="muted" />
+                        <TextBlock Grid.Column="2" Text="{Binding QuantityText}" FontSize="12.5" />
+                        <TextBlock Grid.Column="3" Text="{Binding AverageCostText}" FontSize="12.5" />
+                        <TextBlock Grid.Column="4" Text="{Binding ValueText}" FontSize="12.5" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="5" Text="{Binding ReorderText}" FontSize="12.5" />
+                        <TextBlock Grid.Column="6" Text="{Binding LowStockText}" FontSize="12.5" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+
+          <Border Classes="card">
+            <StackPanel Spacing="10">
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                <loc:LocalizedText Key="Reports.SlowMoving" Classes="sectionTitle" />
+                <TextBlock Grid.Column="1" Text="{Binding SlowMovingDaysText}" Classes="muted" />
+                <TextBlock Grid.Column="2" Text="{Binding SlowMovingTotalValue}" FontWeight="SemiBold" />
+              </Grid>
+              <Grid ColumnDefinitions="1.6*,1*,1*,1.3*,0.9*" ColumnSpacing="8" Margin="4,0">
+                <loc:LocalizedText Grid.Column="0" Key="Common.Name" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="1" Key="Common.Quantity" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="2" Key="Products.Value" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="3" Key="Reports.LastSold" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="4" Key="Reports.Age" Classes="colHeader" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding SlowMovingRows}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:SlowMovingStockRow">
+                    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="4,7">
+                      <Grid ColumnDefinitions="1.6*,1*,1*,1.3*,0.9*" ColumnSpacing="8">
+                        <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{Binding QuantityText}" FontSize="12.5" />
+                        <TextBlock Grid.Column="2" Text="{Binding ValueText}" FontSize="12.5" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="3" Text="{Binding LastSoldText}" FontSize="12.5" />
+                        <TextBlock Grid.Column="4" Text="{Binding AgeText}" FontSize="12.5" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+            <Border Grid.Column="0" Classes="card">
+              <StackPanel Spacing="8">
+                <loc:LocalizedText Key="Reports.ExpiringSoon" Classes="sectionTitle" />
+                <Grid ColumnDefinitions="1.4*,1*,1*,1*" ColumnSpacing="8" Margin="4,0">
+                  <loc:LocalizedText Grid.Column="0" Key="Common.Name" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="1" Key="Reports.Batch" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="2" Key="Reports.Expiry" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="3" Key="Reports.Remaining" Classes="colHeader" />
+                </Grid>
+                <ItemsControl ItemsSource="{Binding ExpiringRows}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ExpiryReportRow">
+                      <Grid ColumnDefinitions="1.4*,1*,1*,1*" ColumnSpacing="8" Margin="4,4">
+                        <TextBlock Grid.Column="0" Text="{Binding ProductName}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{Binding BatchNumber}" />
+                        <TextBlock Grid.Column="2" Text="{Binding ExpiryText}" />
+                        <TextBlock Grid.Column="3" Text="{Binding RemainingText}" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+            <Border Grid.Column="1" Classes="card">
+              <StackPanel Spacing="8">
+                <loc:LocalizedText Key="Reports.Expired" Classes="sectionTitle" />
+                <Grid ColumnDefinitions="1.4*,1*,1*,1*" ColumnSpacing="8" Margin="4,0">
+                  <loc:LocalizedText Grid.Column="0" Key="Common.Name" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="1" Key="Reports.Batch" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="2" Key="Reports.Expiry" Classes="colHeader" />
+                  <loc:LocalizedText Grid.Column="3" Key="Reports.Remaining" Classes="colHeader" />
+                </Grid>
+                <ItemsControl ItemsSource="{Binding ExpiredRows}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ExpiryReportRow">
+                      <Grid ColumnDefinitions="1.4*,1*,1*,1*" ColumnSpacing="8" Margin="4,4">
+                        <TextBlock Grid.Column="0" Text="{Binding ProductName}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{Binding BatchNumber}" />
+                        <TextBlock Grid.Column="2" Text="{Binding ExpiryText}" />
+                        <TextBlock Grid.Column="3" Text="{Binding RemainingText}" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+          </Grid>
         </StackPanel>
       </StackPanel>
     </ScrollViewer>

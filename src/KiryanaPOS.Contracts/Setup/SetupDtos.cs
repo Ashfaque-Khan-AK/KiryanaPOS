@@ -13,7 +13,15 @@ public sealed record BackupHistoryDto(
     string Status,
     DateTimeOffset StartedAtUtc,
     DateTimeOffset? CompletedAtUtc,
-    string? Error);
+    string? Error,
+    bool IsEncrypted = false);
+
+public sealed record BackupPolicyDto(
+    bool ScheduleEnabled,
+    int ScheduleIntervalMinutes,
+    int RetentionDays,
+    int RetentionCount,
+    bool EncryptionEnabled);
 
 public sealed record BackupRestoreResultDto(
     bool Restored,

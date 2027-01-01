@@ -3,7 +3,9 @@ using System.Globalization;
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using KiryanaPOS.Contracts.Catalog;
 using KiryanaPOS.Contracts.Reports;
+using KiryanaPOS.Domain.Common;
 using KiryanaPOS.Desktop.Services;
 
 namespace KiryanaPOS.Desktop.ViewModels;
@@ -36,9 +38,34 @@ public sealed record PartyBalanceRow(
 
 public sealed record FinancialStatementRow(string Code, string Name, string AccountTypeText, string BalanceText);
 
+public sealed record StockReportRow(
+    string Name,
+    string Sku,
+    string QuantityText,
+    string AverageCostText,
+    string ValueText,
+    string ReorderText,
+    string LowStockText);
+
+public sealed record SlowMovingStockRow(
+    string Name,
+    string QuantityText,
+    string ValueText,
+    string LastSoldText,
+    string AgeText);
+
+public sealed record ExpiryReportRow(
+    string ProductName,
+    string BatchNumber,
+    string ExpiryText,
+    string RemainingText);
+
 public partial class ReportsViewModel : PageViewModel
 {
     private ReportOverviewDto? _report;
+    private StockReportDto? _stockReport;
+    private SlowMovingStockReportDto? _slowMovingReport;
+    private InventoryBatchReportDto? _expiryReport;
 
     public ReportsViewModel(ApiClient api)
         : base(api)
@@ -102,6 +129,14 @@ public partial class ReportsViewModel : PageViewModel
     public ObservableCollection<FinancialStatementRow> IncomeStatement { get; } = [];
 
     public ObservableCollection<FinancialStatementRow> BalanceSheet { get; } = [];
+    public ObservableCollection<StockReportRow> StockRows { get; } = [];
+    public ObservableCollection<SlowMovingStockRow> SlowMovingRows { get; } = [];
+    public ObservableCollection<ExpiryReportRow> ExpiringRows { get; } = [];
+    public ObservableCollection<ExpiryReportRow> ExpiredRows { get; } = [];
+
+    [ObservableProperty] private string _stockTotalValue = "Rs 0.00";
+    [ObservableProperty] private string _slowMovingTotalValue = "Rs 0.00";
+    [ObservableProperty] private string _slowMovingDaysText = string.Empty;
 
     [ObservableProperty] private string _statementNetIncome = "Rs 0.00";
     [ObservableProperty] private string _statementAssets = "Rs 0.00";
@@ -156,6 +191,19 @@ public partial class ReportsViewModel : PageViewModel
             foreach (var row in statements.IncomeStatement) Add("Income statement", row.Code, row.BalancePaisa.ToString(CultureInfo.InvariantCulture), $"{row.Name}; {row.AccountType}");
             foreach (var row in statements.BalanceSheet) Add("Balance sheet", row.Code, row.BalancePaisa.ToString(CultureInfo.InvariantCulture), $"{row.Name}; {row.AccountType}");
         }
+        if (_stockReport is { } stock)
+        {
+            foreach (var row in stock.Items) Add("Stock", row.Name, row.InventoryValuePaisa.ToString(CultureInfo.InvariantCulture), $"sku={row.Sku}; qtyMilli={row.QuantityMilli}; avgCostMicroPaisa={row.AverageCostMicroPaisa}; reorderMilli={row.ReorderLevelMilli}; lowStock={row.IsLowStock}");
+        }
+        if (_slowMovingReport is { } slow)
+        {
+            foreach (var row in slow.Items) Add("Slow moving", row.Name, row.InventoryValuePaisa.ToString(CultureInfo.InvariantCulture), $"sku={row.Sku}; qtyMilli={row.QuantityMilli}; lastSold={row.LastSoldAtUtc:O}; days={row.DaysSinceLastSale}");
+        }
+        if (_expiryReport is { } expiry)
+        {
+            foreach (var row in expiry.ExpiringBatches) Add("Expiring batches", row.ProductName, row.RemainingQuantityMilli.ToString(CultureInfo.InvariantCulture), $"batch={row.BatchNumber}; expiry={row.ExpiryDate:yyyy-MM-dd}");
+            foreach (var row in expiry.ExpiredBatches) Add("Expired batches", row.ProductName, row.RemainingQuantityMilli.ToString(CultureInfo.InvariantCulture), $"batch={row.BatchNumber}; expiry={row.ExpiryDate:yyyy-MM-dd}");
+        }
         await File.WriteAllTextAsync(path, "\uFEFF" + csv, Encoding.UTF8);
         ShowStatusKey("Reports.Exported", path);
 
@@ -194,6 +242,9 @@ public partial class ReportsViewModel : PageViewModel
     private async Task LoadReportCoreAsync(DateOnly from, DateOnly to)
     {
         _report = await Api.GetReportAsync(from, to);
+        _stockReport = await Api.GetStockReportAsync();
+        _slowMovingReport = await Api.GetSlowMovingStockReportAsync();
+        _expiryReport = await Api.GetExpiryReportAsync();
         FromDateText = _report.FromDate;
         ToDateText = _report.ToDate;
         HasReport = true;
@@ -287,6 +338,61 @@ public partial class ReportsViewModel : PageViewModel
                 item.Name,
                 item.Phone ?? string.Empty,
                 Formatters.Money(item.BalancePaisa)));
+        }
+
+        StockRows.Clear();
+        if (_stockReport is { } stock)
+        {
+            StockTotalValue = Formatters.Money(stock.TotalValuePaisa);
+            foreach (var item in stock.Items)
+            {
+                StockRows.Add(new StockReportRow(
+                    item.Name,
+                    item.Sku,
+                    Formatters.QuantityWithUnit(item.QuantityMilli, item.UnitName),
+                    Formatters.Money(WeightedAverageCost.ValuePaisa(1_000, item.AverageCostMicroPaisa)),
+                    Formatters.Money(item.InventoryValuePaisa),
+                    Formatters.QuantityWithUnit(item.ReorderLevelMilli, item.UnitName),
+                    Loc.Get(item.IsLowStock ? "Reports.LowStockYes" : "Reports.LowStockNo")));
+            }
+        }
+
+        SlowMovingRows.Clear();
+        if (_slowMovingReport is { } slow)
+        {
+            SlowMovingTotalValue = Formatters.Money(slow.TotalValuePaisa);
+            SlowMovingDaysText = Loc.Format("Reports.SlowMovingWindow", slow.Days, slow.ItemCount);
+            foreach (var item in slow.Items)
+            {
+                SlowMovingRows.Add(new SlowMovingStockRow(
+                    item.Name,
+                    Formatters.QuantityWithUnit(item.QuantityMilli, item.UnitName),
+                    Formatters.Money(item.InventoryValuePaisa),
+                    item.LastSoldAtUtc is { } last ? Formatters.DateTime(last) : Loc.Get("Reports.NeverSold"),
+                    item.DaysSinceLastSale is { } days ? Loc.Format("Reports.DaysAgo", days) : "-"));
+            }
+        }
+
+        ExpiringRows.Clear();
+        ExpiredRows.Clear();
+        if (_expiryReport is { } expiry)
+        {
+            foreach (var item in expiry.ExpiringBatches)
+            {
+                ExpiringRows.Add(new ExpiryReportRow(
+                    item.ProductName,
+                    item.BatchNumber,
+                    item.ExpiryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-",
+                    Formatters.QuantityWithUnit(item.RemainingQuantityMilli, string.Empty)));
+            }
+            foreach (var item in expiry.ExpiredBatches)
+            {
+                ExpiredRows.Add(new ExpiryReportRow(
+                    item.ProductName,
+                    item.BatchNumber,
+                    item.ExpiryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-",
+                    Formatters.QuantityWithUnit(item.RemainingQuantityMilli, string.Empty)));
+            }
         }
     }
 }

@@ -1,10 +1,12 @@
 using KiryanaPOS.Contracts.Cash;
 using KiryanaPOS.Contracts.Catalog;
 using KiryanaPOS.Contracts.Parties;
+using KiryanaPOS.Contracts.Printing;
 using KiryanaPOS.Contracts.Purchasing;
 using KiryanaPOS.Contracts.Reports;
 using KiryanaPOS.Contracts.Sales;
 using KiryanaPOS.Contracts.Setup;
+using KiryanaPOS.Contracts.System;
 
 namespace KiryanaPOS.Application.Abstractions;
 
@@ -42,6 +44,8 @@ public interface IInventoryService
     Task<StockTransferResultDto> DispatchTransferAsync(Guid id, CancellationToken cancellationToken = default);
     Task<StockTransferResultDto> ReceiveTransferAsync(Guid id, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<BranchOptionDto>> GetTransferBranchesAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ProductBatchDto>> GetBatchesAsync(Guid? productId, bool includeEmpty = true, CancellationToken cancellationToken = default);
+    Task<InventoryBatchReportDto> GetBatchReportAsync(int withinDays = 30, CancellationToken cancellationToken = default);
 }
 
 public interface IPartyService
@@ -116,6 +120,40 @@ public interface IReportService
     Task<DashboardDto> GetDashboardAsync(CancellationToken cancellationToken = default);
 
     Task<ReportOverviewDto> GetReportAsync(DateOnly fromDate, DateOnly toDate, CancellationToken cancellationToken = default);
+
+    Task<StockReportDto> GetStockReportAsync(CancellationToken cancellationToken = default);
+
+    Task<SlowMovingStockReportDto> GetSlowMovingStockReportAsync(int days = 90, CancellationToken cancellationToken = default);
+}
+
+public interface ISystemManagementService
+{
+    Task<IReadOnlyList<DeviceRegistrationDto>> GetDevicesAsync(CancellationToken cancellationToken = default);
+
+    Task<DeviceRegistrationDto> RegisterDeviceAsync(RegisterDeviceRequest request, CancellationToken cancellationToken = default);
+
+    Task<DeviceRegistrationDto> RevokeDeviceAsync(Guid id, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<NotificationLogDto>> GetNotificationsAsync(int limit = 100, bool unreadOnly = false, CancellationToken cancellationToken = default);
+
+    Task<NotificationLogDto> CreateNotificationAsync(CreateNotificationRequest request, CancellationToken cancellationToken = default);
+
+    Task<NotificationLogDto> MarkNotificationReadAsync(Guid id, CancellationToken cancellationToken = default);
+}
+
+public interface IPrintService
+{
+    Task<IReadOnlyList<ReceiptTemplateDto>> GetTemplatesAsync(CancellationToken cancellationToken = default);
+
+    Task<ReceiptTemplateDto> SaveTemplateAsync(SaveReceiptTemplateRequest request, CancellationToken cancellationToken = default);
+
+    Task DeleteTemplateAsync(Guid id, CancellationToken cancellationToken = default);
+
+    Task<PrintJobDto> CreatePrintJobAsync(CreatePrintJobRequest request, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<PrintJobDto>> GetPrintJobsAsync(Guid? documentId = null, string? status = null, int limit = 100, CancellationToken cancellationToken = default);
+
+    Task<PrintJobDto> UpdatePrintJobStatusAsync(Guid id, UpdatePrintJobStatusRequest request, CancellationToken cancellationToken = default);
 }
 
 public interface IBackupService
@@ -123,6 +161,10 @@ public interface IBackupService
     Task<IReadOnlyList<BackupHistoryDto>> GetBackupsAsync(CancellationToken cancellationToken = default);
 
     Task<BackupHistoryDto> CreateBackupAsync(CancellationToken cancellationToken = default);
+
+    Task<BackupPolicyDto> GetBackupPolicyAsync(CancellationToken cancellationToken = default);
+
+    Task<BackupHistoryDto?> CreateScheduledBackupIfDueAsync(CancellationToken cancellationToken = default);
 
     Task<BackupRestoreResultDto> RestoreBackupAsync(Guid backupId, CancellationToken cancellationToken = default);
 }

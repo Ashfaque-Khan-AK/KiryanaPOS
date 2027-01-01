@@ -415,6 +415,104 @@ public sealed class ReportService : IReportService
             financialStatements);
     }
 
+    public async Task<StockReportDto> GetStockReportAsync(CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var storeId = context.Store.Id;
+        var branchId = context.Branch.Id;
+        var products = await _db.Products
+            .Where(product => product.StoreId == storeId && !product.IsDeleted && product.IsActive && product.IsStockTracked)
+            .OrderBy(product => product.Name)
+            .ToListAsync(cancellationToken);
+        var balances = await _db.StockBalances
+            .Where(balance => balance.BranchId == branchId)
+            .ToDictionaryAsync(balance => balance.ProductId, cancellationToken);
+        var units = await _db.Units.ToDictionaryAsync(unit => unit.Id, unit => unit.Name, cancellationToken);
+
+        var rows = new List<StockReportRowDto>(products.Count);
+        long totalValue = 0;
+        foreach (var product in products)
+        {
+            balances.TryGetValue(product.Id, out var balance);
+            var quantity = balance?.QuantityMilli ?? 0;
+            var averageCost = balance?.AverageCostMicroPaisa ?? 0;
+            var reorder = balance?.ReorderLevelMilli ?? 0;
+            var value = WeightedAverageCost.ValuePaisa(quantity, averageCost);
+            totalValue = checked(totalValue + value);
+            rows.Add(new StockReportRowDto(
+                product.Id,
+                product.Sku,
+                product.Name,
+                units.GetValueOrDefault(product.BaseUnitId, string.Empty),
+                quantity,
+                averageCost,
+                value,
+                reorder,
+                PostingSupport.IsLowStock(true, quantity, reorder)));
+        }
+
+        return new StockReportDto(rows, totalValue);
+    }
+
+    public async Task<SlowMovingStockReportDto> GetSlowMovingStockReportAsync(int days = 90, CancellationToken cancellationToken = default)
+    {
+        var boundedDays = Math.Clamp(days, 1, 3650);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var storeId = context.Store.Id;
+        var branchId = context.Branch.Id;
+        var products = await _db.Products
+            .Where(product => product.StoreId == storeId && !product.IsDeleted && product.IsActive && product.IsStockTracked)
+            .OrderBy(product => product.Name)
+            .ToListAsync(cancellationToken);
+        var balances = await _db.StockBalances
+            .Where(balance => balance.BranchId == branchId)
+            .ToDictionaryAsync(balance => balance.ProductId, cancellationToken);
+        var units = await _db.Units.ToDictionaryAsync(unit => unit.Id, unit => unit.Name, cancellationToken);
+        var lastSales = await (
+                from sale in _db.Sales
+                join item in _db.SaleItems on sale.Id equals item.SaleId
+                where sale.StoreId == storeId && sale.BranchId == branchId && sale.Status == SaleStatus.Posted
+                group sale by item.ProductId
+                into grouped
+                select new { ProductId = grouped.Key, LastSoldAtUtc = grouped.Max(sale => sale.SaleDateUtc) })
+            .ToDictionaryAsync(item => item.ProductId, item => (DateTimeOffset?)item.LastSoldAtUtc, cancellationToken);
+
+        var now = DateTimeOffset.UtcNow;
+        var cutoff = now.AddDays(-boundedDays);
+        var rows = new List<SlowMovingStockDto>();
+        long totalValue = 0;
+        foreach (var product in products)
+        {
+            if (!balances.TryGetValue(product.Id, out var balance) || balance.QuantityMilli <= 0)
+            {
+                continue;
+            }
+
+            if (lastSales.TryGetValue(product.Id, out var lastSold) && lastSold is { } soldAt && soldAt > cutoff)
+            {
+                continue;
+            }
+
+            var value = WeightedAverageCost.ValuePaisa(balance.QuantityMilli, balance.AverageCostMicroPaisa);
+            totalValue = checked(totalValue + value);
+            int? ageDays = lastSold is { } stamp
+                ? Math.Max(0, (int)Math.Floor((now - stamp).TotalDays))
+                : null;
+            rows.Add(new SlowMovingStockDto(
+                product.Id,
+                product.Sku,
+                product.Name,
+                units.GetValueOrDefault(product.BaseUnitId, string.Empty),
+                balance.QuantityMilli,
+                value,
+                balance.ReorderLevelMilli,
+                lastSold,
+                ageDays));
+        }
+
+        return new SlowMovingStockReportDto(boundedDays, rows.Count, totalValue, rows);
+    }
+
     private async Task<(long InventoryValue, IReadOnlyList<LowStockDto> LowStockItems, int LowStockCount)> GetInventoryPositionAsync(
         Guid storeId,
         Guid branchId,

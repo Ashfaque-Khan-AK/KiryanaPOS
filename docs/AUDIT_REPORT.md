@@ -1,9 +1,9 @@
 ﻿# KiryanaPOS Audit Report
 
-**Audit date:** 2026-12-31  
-**Scope:** Current working tree (foundation commits plus Phase 1 security/catalog/inventory/sales/purchasing completion, reversal/transfer/backup/idempotency completion and audit fixes).  
-**Auditor verification baseline:** `dotnet restore KiryanaPOS.sln`, `dotnet build KiryanaPOS.sln -c Release` (0 warnings, 0 errors), and `dotnet test KiryanaPOS.sln -c Release` (36 unit + 64 integration = **100 passed, 0 failed, 0 skipped**).  
-**Deployment status:** Local single-PC loopback only. No LAN exposure is approved by this audit.
+**Audit date:** 2027-01-01  
+**Scope:** Current working tree (foundation commits, earlier security/catalog/inventory/purchasing/reversal/transfer/backup work and the final closure pass covering batch/expiry/FEFO, negotiated credits, scheduled/encrypted backup, durable printing, reports, devices, notifications, desktop retry hardening and loopback guards).  
+**Auditor verification baseline:** `dotnet restore KiryanaPOS.sln`, `dotnet build KiryanaPOS.sln -c Release` (0 warnings, 0 errors), and `dotnet test KiryanaPOS.sln -c Release` (40 unit + 71 integration = **111 passed, 0 failed, 0 skipped**).  
+**Deployment status:** Local single-PC loopback only. Startup rejects non-loopback configured URLs and runtime non-loopback requests return `403 loopback_only`; no LAN exposure is approved by this audit.
 
 Every finding below records severity, affected file/module, observed behavior, expected behavior, recommended correction, and corrected/tested status. Open findings are also tracked in `docs/KNOWN_ISSUES.md`; sequencing is in `docs/UPDATED_ROADMAP.md`.
 
@@ -13,8 +13,9 @@ Every finding below records severity, affected file/module, observed behavior, e
 - First-run Owner setup (loopback-only), PBKDF2 password login, hashed opaque sessions with expiry/lockout/revocation, Owner/Cashier roles, per-user permission overrides, API permission enforcement, per-cashier discount ceilings and Owner user management.
 - Store settings, categories/brands, product units/effective retail prices/barcodes, barcode lookup (active products/units only), POS unit selection and captured-price held bills.
 - Sales with split tenders/credit/advance/discounts/tax, partial/full sale returns with capped external refunds, full sale reversal; purchases with supplier credit/advance/discounts/tax; purchase returns with current-average inventory relief, `4300` variance posting, supplier refunds and purchase-return reversal.
-- Manual stock adjustments, physical stock counts, inter-branch transfers through `1210 Inventory In Transit`, standalone customer/supplier payment reversal, expense reversal, cash sessions with drawer availability guards, opening float journaling, verified online backup/restore, HTTP idempotency middleware, SQLite busy-lock retry, reports/dashboard and persisted invoice-discount reporting.
-- Avalonia desktop pages (including transfer, refund/reversal and backup controls) and English/Urdu/Sindhi localization (593 keys each), RTL switching and localized error mapping.
+- Batch/expiry/FEFO tracking across opening stock, purchases, sales, returns/reversals, adjustments, counts, inter-branch transfers and batch/expiry reports; negotiated purchase-return credits with refund caps and reversal.
+- Manual stock adjustments, physical stock counts, inter-branch transfers through `1210 Inventory In Transit` with batch propagation, standalone customer/supplier payment reversal, expense reversal, cash sessions with drawer availability guards, opening float journaling, verified manual/scheduled/encrypted online backup with retention, durable receipt templates/rendered print jobs, local device registration, durable in-app notification logs, HTTP idempotency middleware with desktop stable-key retry, SQLite busy-lock retry, reports/dashboard, stock valuation/reorder, slow-moving, expiry and persisted invoice-discount reporting.
+- Avalonia desktop pages (including batch, transfer, refund/reversal, negotiated-credit, backup policy/restore, receipt template/print-job, device, notification and report/CSV controls) and English/Urdu/Sindhi localization (593 keys each), RTL switching and localized error mapping; startup URL guard and runtime non-loopback rejection.
 
 ## 2. Resolved findings
 
@@ -120,7 +121,7 @@ Every finding below records severity, affected file/module, observed behavior, e
 - **Observed behavior:** Docs still claimed auth, purchase returns, held bills, counts and reversals absent; README had wrong auth paths/test counts; required `docs/AUDIT_REPORT.md`, `TEST_RESULTS.md`, `KNOWN_ISSUES.md`, `UPDATED_ROADMAP.md` and Phase 0 status docs were missing or stale.
 - **Expected behavior:** Documentation matches verified current code/features/tests and records open risks honestly.
 - **Recommended correction:** Update README and design/security/API/requirements/business-rules/database/decisions/testing docs; author required audit/status/test/roadmap reports and redirect root snapshots.
-- **Corrected/tested status:** Corrected in this pass; `DocumentationTests` verifies 66-table coverage and all 100 Release tests pass. Root files point to `docs/` versions.
+- **Corrected/tested status:** Corrected and refreshed again in the final closure pass; `DocumentationTests` verifies 66-table coverage and all 111 Release tests pass. Root files point to `docs/` versions.
 
 ### R-14 [Medium] Automated coverage for 16 business scenarios and new workflows was incomplete
 - **Severity:** Medium (regression risk).
@@ -128,7 +129,7 @@ Every finding below records severity, affected file/module, observed behavior, e
 - **Observed behavior:** Earlier baseline lacked explicit scenario/accounting coverage for some newly added flows (purchase returns variance/rollback, held lifecycle, inactive barcode, localization).
 - **Expected behavior:** Automated coverage asserts accounting invariants, rollback, permissions, cumulative limits, localization parity and the 16 supplied business scenarios.
 - **Recommended correction:** Add scenario/accounting/service workflow tests and calculator/localization parity tests; keep documentation sync test.
-- **Corrected/tested status:** Added/extended tests; full Release run passes 36 unit + 64 integration = 100 tests (see `docs/TEST_RESULTS.md`).
+- **Corrected/tested status:** Added/extended tests; final Release run passes 40 unit + 71 integration = 111 tests (see `docs/TEST_RESULTS.md`).
 
 ### R-15 [Low] New authentication/admin localization keys were missing/parity risk
 - **Severity:** Low (UI localization).
@@ -176,7 +177,7 @@ Every finding below records severity, affected file/module, observed behavior, e
 - **Observed behavior:** `IdempotencyKeys` schema existed without middleware, so retried mutating requests could duplicate sales/purchases/returns/payments.
 - **Expected behavior:** Authenticated mutating `/api` requests with `Idempotency-Key` replay a completed status/body for the same method/path/query/body hash (24-hour retention); changed hash, in-progress, failed key return 409; invalid keys return 400.
 - **Recommended correction:** Implement middleware with SHA-256 hashing, response persistence, expiry/in-progress handling and HTTP integration tests.
-- **Corrected/tested status:** Resolved; `IdempotencyMiddleware` added and `SecurityWorkflowTests` covers replay, hash mismatch, invalid key, concurrent request, expiry, in-progress/failed collision and restart persistence. Desktop automatic retry with a stable key remains future (L-2).
+- **Corrected/tested status:** Resolved; `IdempotencyMiddleware` added and `SecurityWorkflowTests` covers replay, hash mismatch, invalid key, concurrent request, expiry, in-progress/failed collision and restart persistence. Desktop `ApiClient` retry now reuses a stable per-command key with timeout/unreachable mapping; `ApiClientTests` (4 tests) passes.
 
 ### R-21 [Medium] Top-product revenue ignored invoice-discount allocation on lines/returns (former O-04)
 - **Severity:** Medium (reporting accuracy).
@@ -198,9 +199,9 @@ Every finding below records severity, affected file/module, observed behavior, e
 - **Severity:** Medium (workflow scope gap).
 - **Affected file/module:** `InventoryService`, `PartyService`, `PurchasingService`, `ExpenseService`/cash services, `BackupService`, API endpoints, desktop `ApiClient`/ViewModels/Views.
 - **Observed behavior:** Transfers, supplier refunds, purchase-return reversal, standalone payment reversal, expense reversal, verified backup/restore and their desktop controls were absent or unwired despite schema support.
-- **Expected behavior:** Each workflow posts atomically with mirrored journals/ledgers/stock/cash, dedicated permissions, desktop controls and integration tests; deferred batch/expiry, print queue, sync and scheduled/encrypted backups remain clearly documented as deferred.
+- **Expected behavior:** Each workflow posts atomically with mirrored journals/ledgers/stock/cash, dedicated permissions, desktop controls and integration tests; remaining deferred scope is clearly documented rather than implied.
 - **Recommended correction:** Implement transactional services/endpoints, add API methods/UI controls and localization keys, and add integration tests for each workflow.
-- **Corrected/tested status:** Resolved for implemented workflows; `ReversalTransferAndBackupTests`, `SecurityWorkflowTests`, desktop Release build and localization parity pass (100 tests total). Batch/expiry, in-transit cancellation/return, printing queue, sync and backup scheduling/encryption remain open/deferred.
+- **Corrected/tested status:** Resolved for implemented workflows; `ReversalTransferAndBackupTests`, `SecurityWorkflowTests`, desktop Release build and localization parity pass. The final closure pass additionally delivered batch/expiry/FEFO, negotiated credits, durable printing, scheduled/encrypted backup, reports, devices and notifications; in-transit cancellation/return, physical print transport, cloud sync and hardware acceptance remain open/deferred (111 tests total).
 
 ### R-24 [Low] Held-bill checkout recalculated current prices instead of captured prices (former O-10)
 - **Severity:** Low (business policy/UI consistency).
@@ -215,10 +216,10 @@ Every finding below records severity, affected file/module, observed behavior, e
 ### O-02 [High] LAN security/deployment controls remain unimplemented
 - **Severity:** High if API is exposed beyond loopback.
 - **Affected file/module:** API binding/TLS/device enrollment/rate limiting, deployment configuration, tests.
-- **Observed behavior:** API binds `http://127.0.0.1:5187`; TLS trust, device enrollment, network rate limiting and multi-terminal acceptance are not implemented. `setup-owner` loopback enforcement is implemented in code, but genuine non-loopback network rejection lacks an automated network test.
+- **Observed behavior:** API binds `http://127.0.0.1:5187`; startup rejects configured non-loopback URLs and runtime middleware rejects non-loopback remote IPs with `403 loopback_only`. TLS trust, device-trust enforcement, network rate limiting and multi-terminal acceptance are not implemented; genuine non-loopback network rejection still lacks a two-machine acceptance test.
 - **Expected behavior:** Secure authenticated/TLS LAN operation with device trust, rate limiting, explicit host configuration and acceptance testing before exposure.
 - **Recommended correction:** Keep loopback-only; implement LAN transport/device trust/rate limiting/firewall guidance and non-loopback tests in an approved future phase.
-- **Corrected/tested status:** Open/deferred; loopback boundary maintained and documented in `KNOWN_ISSUES.md` H-1.
+- **Corrected/tested status:** Open/deferred; loopback boundary and startup/runtime guards implemented and documented in `KNOWN_ISSUES.md` H-1. LAN exposure is not approved.
 
 ### O-06 [Medium] Database triggers do not mirror all application-level economic invariants
 - **Severity:** Medium (defense-in-depth/residual risk).
@@ -228,36 +229,94 @@ Every finding below records severity, affected file/module, observed behavior, e
 - **Recommended correction:** Keep posted writes through services; consider additive triggers for header economic immutability and journal-line/header sum checks in a later migration with tests.
 - **Corrected/tested status:** Open residual risk; documented in `DATABASE_GAP_ANALYSIS.md` DB-02 and `KNOWN_ISSUES.md` M-3.
 
-### O-07 [Medium] Release verification gaps remain for UI, printing, deployment and backup policy
+### O-07 [Medium] Release verification gaps remain for UI, printing, deployment and hardware
 - **Severity:** Medium (release readiness).
-- **Affected file/module:** Desktop UI automation/manual smoke, printing, installer/deployment, scheduled/encrypted backups, genuine non-loopback network tests.
-- **Observed behavior:** Automated tests are service/API/SQLite integration with temp databases, now including verified backup/restore round-trip, reversal/transfer workflows, idempotency and localization parity. No fresh manual GUI interaction smoke on target hardware for newer refund/reversal/transfer/backup controls, real printer output, Windows installer behavior, scheduled backup/retention/encryption, target-hardware restore drill or genuine non-loopback HTTP rejection test has been recorded.
+- **Affected file/module:** Desktop UI automation/manual smoke, physical printing, installer/deployment, target-hardware restore drills, genuine non-loopback network tests.
+- **Observed behavior:** Automated tests are service/API/SQLite integration with temp databases, now including verified/scheduled/encrypted backup/restore and retention, durable print-job rendering/status, batch/expiry/FEFO workflows, reports, devices/notifications, desktop API retry-key behavior and localization parity. No fresh manual GUI interaction smoke on target hardware for newer batch/refund/reversal/transfer/backup/template/device/notification controls, real printer/spooler output, Windows installer/service behavior, target-hardware restore drill or genuine non-loopback HTTP rejection test has been recorded. Automated encryption/scheduling tests reduce the prior backup-policy gap.
 - **Expected behavior:** Release acceptance includes target-hardware UI smoke/automation, printer output, restore drill, installer and network boundary checks.
-- **Recommended correction:** Execute the recorded manual/automated checklist in `TESTING.md`/`DEPLOYMENT.md` before production; implement scheduled/encrypted backup policy and hardware verification in the roadmap phase.
-- **Corrected/tested status:** Partially resolved; automated backup/restore, desktop build and localization parity pass; manual/hardware/deployment items remain open (`KNOWN_ISSUES.md` M-4).
+- **Recommended correction:** Execute the recorded manual/automated checklist in `TESTING.md`/`DEPLOYMENT.md` before production; complete hardware/environment verification in the roadmap phase.
+- **Corrected/tested status:** Partially resolved; automated scheduled/encrypted backup, print-job, batch, report, device/notification, desktop build and localization checks pass; manual/hardware/deployment items remain open (`KNOWN_ISSUES.md` M-4).
 
 ### O-08 [Medium] Remaining schema-present workflows are deferred by design
 - **Severity:** Medium (scope gap, not regression).
-- **Affected file/module:** Batch/expiry allocation, in-transit transfer cancellation/return, negotiated purchase-return credits, durable print queue/templates, cloud sync, device enrollment, notification logs.
-- **Observed behavior:** Transfers, supplier refunds, payment/expense/purchase-return reversals, verified backups and idempotency are implemented. Batch/expiry-tracked lines are explicitly rejected with `batch_tracking_not_supported`; the remaining areas have schema but no active API/UI workflow.
+- **Affected file/module:** In-transit transfer cancellation/return and partial receipt, cloud sync, product images, product/resource translation administration and bundled fonts.
+- **Observed behavior:** Batch/expiry/FEFO workflows, negotiated purchase-return credits, durable receipt templates/print jobs, device registration, in-app notifications, scheduled/encrypted backup and stock/slow-moving/expiry reports are now implemented and tested. In-transit transfer cancellation/return, sync, images, translations and bundled fonts remain schema/deferred items; physical printer transport is not yet verified.
 - **Expected behavior:** Each remaining workflow stays clearly documented as deferred until implemented transactionally with tests, permissions and additive migrations only if needed.
 - **Recommended correction:** Sequence per roadmap; implement one workflow at a time with accounting invariants, permissions, rollback and tests.
-- **Corrected/tested status:** Partially resolved; remaining deferred areas documented in requirements, implementation status, known issues and roadmap (`KNOWN_ISSUES.md` M-1).
+- **Corrected/tested status:** Partially resolved; implemented areas verified, remaining deferred areas documented in requirements, implementation status, known issues and roadmap (`KNOWN_ISSUES.md` M-1/L-1/L-2).
 
 ### O-09 [Low/Medium] Negative-stock authorization and broad audit detail remain incomplete
 - **Severity:** Low/Medium (policy/audit defense-in-depth).
 - **Affected file/module:** Permission configuration, posting services, `AuditLogs` writers.
-- **Observed behavior:** Per-cashier maximum discount percentages (0â€“100%) are implemented, stored, enforced for sales/held-bill completion and tested. Negative-stock authorization remains unavailable (insufficient stock is rejected); before/after master-data audit JSON and complete correlation coverage are not universal.
+- **Observed behavior:** Per-cashier maximum discount percentages (0-100%) are implemented, stored, enforced for sales/held-bill completion and tested. Negative-stock authorization remains unavailable (insufficient stock is rejected); before/after master-data audit JSON and complete correlation coverage are not universal, though new device/template/print/notification/backup/batch workflows append audit entries.
 - **Expected behavior:** Documented sensitive thresholds and complete audit trail for configured high-risk actions.
 - **Recommended correction:** Decide whether negative stock should ever be authorized; if so add policy enforcement/tests. Expand audit payload/correlation coverage as requirements mature.
 - **Corrected/tested status:** Partially resolved; cashier discount cap complete, remaining audit/negative-stock items open (`KNOWN_ISSUES.md` M-5).
 
 ## 4. Business scenario coverage
 
-`tests/KiryanaPOS.IntegrationTests/BusinessScenarioTests.cs` covers the 16 supplied scenarios (purchase cartons/bottles, kg/grams, fractional kg, weighted average, credit sale, partial customer payment, customer advance, supplier credit purchase, partial supplier payment, sale return, multi-tender cash sale, expense/drawer check, insufficient stock rollback, duplicate invoice rejection, simulated failed posting rollback, concurrent transactions) plus supplier purchase-return and regression cases. `FeatureWorkflowTests.cs` adds purchase-return variance/duplicate-line rollback, held lifecycle with captured-price check, inactive barcode and credit-sale capped refund/customer credit. `ReversalTransferAndBackupTests.cs` adds supplier refund plus purchase-return reversal, expense reversal, standalone payment reversal, inter-branch transfer accounting/role checks, verified backup/restore, SQLite busy lock retry, discounted multi-product/full-return top-product reconciliation and sequential partial credit-sale returns. `SecurityWorkflowTests.cs` covers HTTP auth/permissions, cashier discount ceiling and idempotency replay/mismatch/concurrency/restart/expiry/in-progress/failed collision plus endpoint smoke checks. Unit tests cover math/costing/calculators/localization.
+`tests/KiryanaPOS.IntegrationTests/BusinessScenarioTests.cs` covers the 16 supplied scenarios (purchase cartons/bottles, kg/grams, fractional kg, weighted average, credit sale, partial customer payment, customer advance, supplier credit purchase, partial supplier payment, sale return, multi-tender cash sale, expense/drawer check, insufficient stock rollback, duplicate invoice rejection, simulated failed posting rollback, concurrent transactions) plus supplier purchase-return and regression cases. `FeatureWorkflowTests.cs` adds purchase-return variance/duplicate-line rollback, negotiated purchase-return credit validation/variance/refund cap/reversal, held lifecycle with captured-price check, inactive barcode and credit-sale capped refund/customer credit. `ReversalTransferAndBackupTests.cs` adds supplier refund plus purchase-return reversal, expense reversal, standalone payment reversal, inter-branch transfer accounting/role checks, verified backup/restore, SQLite busy lock retry, discounted multi-product/full-return top-product reconciliation and sequential partial credit-sale returns. `BatchTrackingTests.cs` covers batch/expiry/FEFO allocation, returns, adjustments, counts, transfer propagation and expiry reports. `BackupEncryptionAndPrintTests.cs` covers scheduled encrypted backup/retention/restore and durable receipt templates/print-job transitions. `ReportTests.cs` covers stock and slow-moving reports. `SystemManagementTests.cs` covers device registration/revocation/fingerprint conflicts and notification recipient workflows. `SecurityWorkflowTests.cs` covers HTTP auth/permissions, cashier discount ceiling and idempotency replay/mismatch/concurrency/restart/expiry/in-progress/failed collision plus endpoint smoke checks. Unit tests cover math/costing/calculators/localization/desktop API retry keys.
+
+## 6. Final closure pass findings (2027-01-01)
+
+### F-01 [High, Resolved] Batch/expiry workflows were rejected instead of supported
+- **Severity:** High (core product/inventory scope gap).
+- **Affected file/module:** `BatchSupport.cs`, `PurchasingService`, `SalesService`, `InventoryService`, `CatalogService`, `ReportService`, desktop Products/Inventory/Reports.
+- **Observed behavior:** Batch/expiry-tracked products and lines were rejected with `batch_tracking_not_supported`; no FEFO or batch balance workflow existed.
+- **Expected behavior:** Batch and expiry metadata are validated and persisted; outbound flows use FEFO or validated explicit batches; returns/reversals/adjustments/counts/transfers preserve batch quantities and links; expiry/batch reporting works.
+- **Recommended correction:** Implement shared batch allocation/receipt/issue helpers over existing `ProductBatches`/movement columns, wire services/API/desktop and add regression coverage.
+- **Corrected/tested status:** Resolved; `BatchTrackingTests` passes and full Release suite is green. No migration needed.
+
+### F-02 [Medium, Resolved] Negotiated purchase-return credits were not supported and latent invoice-discount subtotal bug existed
+- **Severity:** Medium (purchasing/supplier settlement gap; latent header formula defect).
+- **Affected file/module:** `PurchasingService.CreatePurchaseReturnAsync`, purchasing DTO/Desktop view.
+- **Observed behavior:** Purchase returns used only calculated value with no negotiated credit; header subtotal calculation could violate `GrandTotal = Subtotal + Tax` for invoice-discount returns.
+- **Expected behavior:** Optional `NegotiatedCreditPaisa` must be positive and no greater than the calculated return value (`negotiated_credit_invalid`); reduction is allocated to header subtotal then tax, preserving header totals, and negotiated credit caps the refund. Reversal mirrors all entries.
+- **Recommended correction:** Fix return subtotal to `net - invoiceShare`, validate/allocate negotiated credit, cap refund, expose API/UI and test variance/ledger/journal/reversal.
+- **Corrected/tested status:** Resolved; `FeatureWorkflowTests.Negotiated_purchase_return_credit_adjusts_variance_refund_cap_and_reverses_cleanly` passes.
+
+### F-03 [Medium, Resolved] Backup scheduling/retention/encryption and durable printing were unimplemented
+- **Severity:** Medium (operational resilience and printing gap).
+- **Affected file/module:** `BackupService`, new `BackupSchedulerService`, `PrintService`, settings/routes/viewmodels/views.
+- **Observed behavior:** Manual backups only, no policy/retention/encryption; receipt templates/print jobs existed only as unused schema.
+- **Expected behavior:** Config-driven scheduled backup with retention/pruning and optional AES-256-GCM encryption/key-required restore/pre-restore protection; durable receipt template and print-job workflows with rendered payload and status transitions.
+- **Recommended correction:** Implement policy/encryption/retention/scheduler and print rendering/jobs/endpoints/desktop wiring; add integration coverage.
+- **Corrected/tested status:** Resolved; `BackupEncryptionAndPrintTests` (2 tests) passes. Physical printer/spooler output remains an environment acceptance item (O-07).
+
+### F-04 [Medium, Resolved] Reports, devices and notification logs were missing
+- **Severity:** Medium (reporting/system administration gap).
+- **Affected file/module:** `ReportService`, `SystemManagementService`, API endpoints, desktop Reports/Settings.
+- **Observed behavior:** No stock valuation/reorder, slow-moving or expiry report; no device registration or durable notification log workflow.
+- **Expected behavior:** Add read-only stock/slow-moving/expiry reports with CSV export; owner-administered local device upsert/revocation with fingerprint conflict rejection; durable `InApp` notifications with caller-scoped read state and rejected external channels.
+- **Recommended correction:** Implement services/endpoints/desktop wiring and integration tests.
+- **Corrected/tested status:** Resolved; `ReportTests` (1) and `SystemManagementTests` (2) pass; full suite green.
+
+### F-05 [Medium, Resolved] Desktop automatic retries did not reuse idempotency keys
+- **Severity:** Medium (duplicate-posting risk on transport retry).
+- **Affected file/module:** `src/KiryanaPOS.Desktop/Services/ApiClient.cs`, new `ApiClientTests.cs`.
+- **Observed behavior:** Desktop blocked duplicate clicks but transport failures had no stable key reuse/timeout mapping.
+- **Expected behavior:** One key per logical mutating command reused across transport retries, new key for explicit command, no key on GET, stable timeout/unreachable errors.
+- **Recommended correction:** Add key lifecycle, bounded retries and test seam; add unit tests.
+- **Corrected/tested status:** Resolved; `ApiClientTests` (4 tests) passes.
+
+### F-06 [High, Resolved] Non-loopback network boundary lacked explicit guard
+- **Severity:** High if API were exposed beyond loopback.
+- **Affected file/module:** `src/KiryanaPOS.Api/Program.cs`, `appsettings.json`, `SECURITY.md`/`DEPLOYMENT.md`.
+- **Observed behavior:** Default binding was loopback, but startup accepted arbitrary configured URLs and runtime requests were not rejected by remote address.
+- **Expected behavior:** Startup fails on non-loopback configured `Urls`; runtime middleware returns `403 loopback_only` for non-loopback remote IPs; local-only Owner setup remains enforced.
+- **Recommended correction:** Validate configured URLs at startup and add remote-IP guard middleware; keep LAN unsupported until TLS/device-trust controls.
+- **Corrected/tested status:** Resolved in code; startup/runtime paths documented and `SecurityWorkflowTests` remain green. Genuine two-machine network acceptance remains open/deferred (O-02/O-07).
+
+### F-07 [Medium, Resolved] Canonical docs were stale after delivered workflows
+- **Severity:** Medium (misleading status/coverage).
+- **Affected file/module:** `README.md`, `docs/IMPLEMENTATION_STATUS.md`, `KNOWN_ISSUES.md`, `UPDATED_ROADMAP.md`, `AUDIT_REPORT.md`, `TEST_RESULTS.md`, `TESTING.md`, `API.md`, `DATABASE.md`, `DATABASE_GAP_ANALYSIS.md`, `DECISIONS.md`, `BUSINESS_RULES.md`, `REQUIREMENTS.md`, `SECURITY.md`, `SECURITY_GAP_ANALYSIS.md`, `PERMISSIONS.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`.
+- **Observed behavior:** Older baseline counts (36+64=100) and deferred descriptions did not match implemented batch/backup/print/report/device/notification/retry changes.
+- **Expected behavior:** Canonical docs reflect verified 111-test baseline, implemented vs blocked/deferred scope and exact corrections.
+- **Recommended correction:** Refresh all canonical docs without changing 66-table documentation coverage; rerun full gate.
+- **Corrected/tested status:** Corrected in this pass; final restore/build/test verification recorded in `TEST_RESULTS.md` (40 unit + 71 integration = 111 passed).
 
 ## 5. Audit conclusion and approval gate
 
-The current local single-PC working tree is **build- and test-verified** at 36 unit + 64 integration = 100 passing tests with 0 build warnings/errors and 0 failures/skips. Critical build breaks, setup-owner loopback misplacement, duplicate-line purchase-return overdraw, partial-return rounding allocation, inactive barcode lookup, credit-sale refund cap, backup relative-path restore failure, multi-branch operator context, missing reversal/transfer/backup workflows, missing idempotency middleware, top-product discount reporting, bounded SQLite busy retry, held-bill captured pricing and localization/documentation regressions identified in this audit cycle are corrected and covered by automated tests.
+The current local single-PC working tree is **build- and test-verified** at 40 unit + 71 integration = 111 passing tests with 0 build warnings/errors and 0 failures/skips. Critical build breaks, setup-owner loopback misplacement, duplicate-line purchase-return overdraw, partial-return rounding allocation, inactive barcode lookup, credit-sale refund cap, backup relative-path restore failure, multi-branch operator context, missing reversal/transfer/backup workflows, missing idempotency middleware, top-product discount reporting, bounded SQLite busy retry, held-bill captured pricing and localization/documentation regressions identified in this audit cycle are corrected and covered by automated tests. The final closure pass also corrected/resolved batch/expiry/FEFO support, negotiated credits and the latent purchase-return header formula, scheduled/encrypted/retention backup, durable receipt templates/print jobs, stock/slow-moving/expiry reports, device registration, in-app notifications, desktop retry-key hardening, and startup/runtime loopback guards.
 
-Remaining approval gates: keep the API loopback-only until LAN/TLS/device-trust controls are implemented and verified (O-02); complete target-hardware GUI/RTL/printer/installer/network and restore-drill acceptance plus scheduled/encrypted backup policy (O-07); address remaining database/audit defense-in-depth items as prioritized (O-06/O-09); and keep batch/expiry, print queue, sync and other deferred workflows explicitly out of current claims (O-08). No LAN exposure, production hardware rollout or unresolved financial-policy redesign is approved by this audit without product-owner review and the verification gate.
+Remaining approval gates: keep the API loopback-only until LAN/TLS/device-trust enforcement/rate-limiting controls are implemented and verified (O-02); complete target-hardware GUI/RTL, physical printer/spooler output, Windows installer/service, restore-drill and genuine non-loopback network acceptance (O-07); address remaining database/audit defense-in-depth items as prioritized (O-06/O-09); and keep in-transit transfer cancellation/return, product images/translations, bundled fonts, sync and other deferred workflows explicitly out of current claims (O-08). No LAN exposure, production hardware rollout or unresolved financial-policy redesign is approved by this audit without product-owner review and the verification gate.

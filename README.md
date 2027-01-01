@@ -3,7 +3,7 @@
 Offline-first point-of-sale and retail accounting for Pakistani kiryana stores, built with **.NET 10**, **Avalonia**, **ASP.NET Core**, **EF Core** and **SQLite**. Every dependency is free/open-source and commercially usable at **zero licence cost**.
 
 > **Milestone status: local single-PC retail workflows, authentication and permissions are implemented and tested; this is not yet a finished production retail suite.**
-> The solution contains a 66-table SQLite schema, transactional retail workflows, an Avalonia desktop client with English/Urdu/Sindhi localization, first-run Owner setup, hashed password login, expiring/revocable sessions, API-enforced Owner/Cashier permissions, cashier management, Owner store settings, product package conversions and barcode administration, held bills, atomic stock adjustments and physical counts, inter-branch transfers, purchase returns with supplier refunds/reversal and weighted-average variance posting, payment/expense/purchase-return reversals, verified manual SQLite backup/restore and full sale reversal. The API remains loopback-only. Batch/expiry tracking, durable print templates/transports, cloud sync, secure LAN deployment and target-hardware GUI/printer/installer acceptance remain future work.
+> The solution contains a 66-table SQLite schema, transactional retail workflows, an Avalonia desktop client with English/Urdu/Sindhi localization, first-run Owner setup, hashed password login, expiring/revocable sessions, API-enforced Owner/Cashier permissions, cashier management, Owner store settings, product package conversions/barcodes and batch/expiry flags, FEFO batch tracking, held bills, atomic stock adjustments and physical counts, inter-branch transfers with batch propagation, purchase returns with negotiated credits/supplier refunds/reversal and weighted-average variance posting, payment/expense/purchase-return reversals, verified manual/scheduled/encrypted SQLite backup with retention, durable receipt templates/print jobs, device registration, in-app notification logs, stock/slow-moving/expiry reports and full sale reversal. The API remains loopback-only with startup URL and runtime remote-IP guards. Physical printer output, cloud sync, secure LAN deployment, in-transit transfer cancellation/return, product translations/images, bundled fonts and target-hardware GUI/printer/installer acceptance remain future work.
 
 ## Documentation
 
@@ -48,7 +48,7 @@ dotnet restore KiryanaPOS.sln
 # Build (expected: 0 warnings, 0 errors)
 dotnet build KiryanaPOS.sln -c Release
 
-# Run all tests (36 unit + 64 integration, including HTTP security workflows)
+# Run all tests (40 unit + 71 integration = 111, including HTTP security workflows)
 dotnet test KiryanaPOS.sln -c Release
 ```
 
@@ -78,6 +78,14 @@ Configuration lives in `src/KiryanaPOS.Api/appsettings.json`:
   },
   "Database": {
     "ApplyMigrationsOnStartup": true
+  },
+  "Backup": {
+    "Directory": "backups",
+    "ScheduleEnabled": false,
+    "ScheduleIntervalMinutes": 1440,
+    "RetentionDays": 30,
+    "RetentionCount": 30,
+    "EncryptionKey": ""
   }
 }
 ```
@@ -88,8 +96,8 @@ Configuration lives in `src/KiryanaPOS.Api/appsettings.json`:
 dotnet run --project src/KiryanaPOS.Desktop
 ```
 
-- The desktop talks to the API via `ApiClient` (default `http://127.0.0.1:5187`; override with the `KIRYANA_API_URL` environment variable). It never opens SQLite.
-- Pages: **Dashboard**, **POS**, **Products**, **Inventory**, **Purchases**, **Sales**, **Parties**, **Cash & Expenses**, **Reports**, and Owner-only **Users & permissions** and **Settings**. POS supports barcode entry, product/package-unit selection and held bills. Settings cover store profile, default language, receipt header/footer, categories, brands and verified backup/restore. Products support package units, effective retail prices and barcodes. Inventory supports manual stock increases/decreases, damage/expiry write-offs, physical counts, movement history and inter-branch transfers (draft/dispatch/receive). Purchases support full and partial supplier returns with optional refunds and return reversal. Sales support detail, returns and full reversal. Parties include payment history and standalone payment reversal; Cash & Expenses includes expense reversal. The desktop requires first-run Owner setup and login before it loads business data.
+- The desktop talks to the API via `ApiClient` (default `http://127.0.0.1:5187`; override with the `KIRYANA_API_URL` environment variable). It never opens SQLite. Mutating commands use a stable `Idempotency-Key` reused across transport retries; timeout/unreachable errors map to localized messages.
+- Pages: **Dashboard**, **POS**, **Products**, **Inventory**, **Purchases**, **Sales**, **Parties**, **Cash & Expenses**, **Reports**, and Owner-only **Users & permissions** and **Settings**. POS supports barcode entry, product/package-unit selection, held bills and durable receipt-job creation. Settings cover store profile, default language, receipt header/footer, categories, brands, backup policy/restore, receipt templates, print jobs, local devices and in-app notifications. Products support package units, effective retail prices, barcodes and batch/expiry flags. Inventory supports batch lists, expiring/expired views, manual stock increases/decreases, damage/expiry write-offs, physical counts, movement history and inter-branch transfers (draft/dispatch/receive with batch selection). Purchases support batch fields, supplier returns with negotiated credits/refunds and return reversal. Sales support detail, batch returns and full reversal. Parties include payment history and standalone payment reversal; Cash & Expenses includes expense reversal. Reports include stock valuation/reorder, slow-moving stock, expiry/batches and CSV export. The desktop requires first-run Owner setup and login before it loads business data.
 - Pages are cached for the application lifetime so a POS cart survives navigation; data refreshes when a page is navigated to. The shell refreshes store/business-date/cash-drawer bootstrap after navigation and after page postings.
 - All visible text is localized through embedded JSON catalogs in `src/KiryanaPOS.Desktop/Localization/{en,ur,sd}.json` (593 keys each); switching language updates labels and sets LTR/RTL flow direction. Server error codes are mapped to localized messages. XAML labels and placeholders are localized (the shell brand mark `K`/`KiryanaPOS` remains a brand identifier).
 - If the API is unreachable, the shell shows a retryable connection banner.
@@ -126,10 +134,10 @@ docs/                         Required design and licence documentation
 - **Integer-only arithmetic**: money in paisa (`long`), quantity in milli-units (scale 3), weighted-average cost in micro-paisa per base unit, tax in basis points. No floating point or `decimal` persisted money/quantity columns; desktop parsing/formatting uses integer-safe paths.
 - **UUIDv7 identifiers**, UTC `DateTimeOffset` stored as ticks (`INTEGER`), optimistic `RowVersion`, soft deletion for masters, immutable/reversed posted transactions, historical line snapshots.
 - **Weighted-average perpetual inventory** and **transaction-bound document numbering** (`BEGIN IMMEDIATE`); rollback returns the number and concurrent allocation cannot duplicate.
-- **Posting workflows**: sale (cash/card/bank/wallet, split tenders, customer credit/advance, payment-less customer sale), sale return and full sale reversal (restock/non-restock, capped external refund by paid/advance capacity with excess customer credit), purchase (line/invoice discounts, tax, tenders including supplier credit), purchase return with supplier refund recording and reversal (current-average stock issue, supplier credit and `4300` purchase price variance), held bill hold/resume/void with captured prices (no stock or accounting effect until checkout), stock adjustment, physical stock count reconciliation, inter-branch transfer draft/dispatch/receive through `1210` in-transit accounting, customer receipt/supplier payment and standalone payment reversal, expense and expense reversal, cash session open/close with variance journal, verified online backup/restore with pre-restore safety copy, product save with optional opening stock. Cash out cannot overdraw the drawer.
-- **Reports**: dashboard KPIs and date-filtered overview including daily sales, payment-method totals, top products net of returns using persisted invoice-discount allocation, journal-backed income statement/balance sheet, trial balance and party balances; integration tests assert totals and balanced journals.
+- **Posting workflows**: sale (cash/card/bank/wallet, split tenders, customer credit/advance, payment-less customer sale, FEFO batch issue), sale return and full sale reversal (restock/non-restock, capped external refund by paid/advance capacity with excess customer credit, batch restore), purchase (line/invoice discounts, tax, tenders including supplier credit, batch/expiry receipt), purchase return with negotiated credit/supplier refund recording and reversal (selected-batch relief, current-average stock issue, supplier credit and `4300` purchase price variance), held bill hold/resume/void with captured prices (no stock or accounting effect until checkout), stock adjustment, physical stock count reconciliation, inter-branch transfer draft/dispatch/receive through `1210` in-transit accounting with batch propagation, customer receipt/supplier payment and standalone payment reversal, expense and expense reversal, cash session open/close with variance journal, verified manual/scheduled/encrypted online backup/restore with retention and pre-restore safety copy, durable receipt templates/rendered print jobs, local device registration/revocation, in-app notification logs, product save with optional opening stock/batch. Cash out cannot overdraw the drawer.
+- **Reports**: dashboard KPIs and date-filtered overview including daily sales, payment-method totals, top products net of returns using persisted invoice-discount allocation, journal-backed income statement/balance sheet, trial balance, party balances, stock valuation/reorder, slow-moving stock and expiry/batch reports with desktop CSV export; integration tests assert totals and balanced journals.
 - **Local seed baseline**: store/branch (`MAIN`), setup-pending Owner account, roles/permissions (`Owner`, `Cashier`), chart of accounts `1000`-`6400` including `1210` inventory in transit, `4300` purchase price variance and `5200` cash over/short, units `PC/KG/GM/LTR/ML/DOZEN`, categories `GEN/BEV/GRO/DAI/SNA/HOU`, payment methods `CASH/CARD/BANK/WALLET`, expense categories `RENT/UTIL/SAL/TRANS/OTHER`, open fiscal year and initial zero-float cash session.
-- **Avalonia desktop app** covering dashboard, POS (held bills and barcode lookup), sales (returns/reversal), products (package units/prices/barcodes), inventory (adjustments/counts/movements/transfers), purchases (supplier returns/refunds/reversal), parties (payment history/reversal), cash/expenses (expense reversal), reports, users/permissions and store settings (including backup/restore), with English/Urdu/Sindhi switching, RTL, localized API error mapping, connection retry banner and shell refresh on data changes.
+- **Avalonia desktop app** covering dashboard, POS (held bills, barcode lookup and receipt print job), sales (returns/reversal), products (package units/prices/barcodes/batch flags), inventory (batches, expiry report, adjustments/counts/movements/transfers), purchases (batch fields, supplier returns/negotiated credits/refunds/reversal), parties (payment history/reversal), cash/expenses (expense reversal), reports (including stock/slow-moving/expiry and CSV), users/permissions and settings (backup policy/restore, receipt templates, print jobs, devices, notifications, store/categories/brands), with English/Urdu/Sindhi switching, RTL, localized API error mapping, stable idempotency retry keys, connection retry banner and shell refresh on data changes.
 - **Owner/Cashier security** with ASP.NET Core Identity PBKDF2 password hashing, local-only one-time Owner setup, random opaque bearer sessions (12-hour absolute/30-minute idle expiry), failed-login lockout, logout/revocation, per-cashier permission overrides, Owner user management, API-side checks and cashier-specific data filtering.
 - **Dependency licence audit**: 93 restored packages - 71 MIT, 21 Apache-2.0, 1 BSD-3-Clause; no paid or copyleft packages.
 
@@ -139,8 +147,8 @@ docs/                         Required design and licence documentation
 - One unified `Payments` table handles all external money movement; cash-drawer methods also create `CashTransactions` in an open `CashSession`. Expected cash is the sum of all posted drawer `CashTransactions`, including `OpeningFloat` (session expected cash starts from zero to avoid double counting).
 - Every financial posting produces a balanced `JournalEntry`/`JournalLine` set; customer/supplier subledgers reconcile to AR/AP control accounts via party-tagged journal lines.
 - Sales restock returns at the original sale cost; external refunds are capped at `min(GrandTotal, PaidTotal + AdvanceApplied) - priorRefunds`, with any remainder credited to the customer. Walk-in returns exceeding paid capacity are rejected (`refund_exceeds_paid_amount`). Invoice discounts are allocated by line net via largest remainder and persisted for sale/return reporting; tax-exclusive pricing is the default working model and purchase tax is capitalized into inventory; purchase price variance account is `4300`, inventory in transit is `1210` and cash over/short is expense account `5200`.
-- Purchase returns remove stock at current weighted average, reduce supplier payable/record supplier refund and post the difference against `4300`; cumulative returns cannot exceed purchased quantities or available stock. Inter-branch transfers move stock through `1210` between dispatch and receive. Batch/expiry tracking remains deferred (`batch_tracking_not_supported` for batch-tracked lines); duplicate supplier invoice numbers return HTTP 409 / `supplier_invoice_duplicate`.
-- SQLite is accessed only by the host API process (never shared over a network drive). WAL mode plus `BEGIN IMMEDIATE` serializes writes with bounded busy/locked retry. PostgreSQL/cloud sync is a future target.
+- Purchase returns remove stock at current weighted average, reduce supplier payable/record supplier refund and post the difference against `4300`; cumulative returns cannot exceed purchased quantities or available stock. Optional negotiated credits are positive, capped at the calculated return value, applied to subtotal then tax and used as the refund cap. Inter-branch transfers move stock and batch quantities through `1210` between dispatch and receive. Batch/expiry-tracked products use `ProductBatches` with FEFO issue and batch-preserving returns/reversals/adjustments/counts/transfers; duplicate supplier invoice numbers return HTTP 409 / `supplier_invoice_duplicate`.
+- SQLite is accessed only by the host API process (never shared over a network drive). WAL mode plus `BEGIN IMMEDIATE` serializes writes with bounded busy/locked retry. The API is loopback-only at startup and runtime; LAN/TLS and PostgreSQL/cloud sync are future targets.
 
 Full rules, accounting mappings and formulas are in [docs/BUSINESS_RULES.md](docs/BUSINESS_RULES.md).
 
@@ -149,11 +157,10 @@ Full rules, accounting mappings and formulas are in [docs/BUSINESS_RULES.md](doc
 See [docs/DECISIONS.md](docs/DECISIONS.md) for full detail. The main ones are:
 
 1. Tax model: final inclusive vs exclusive pricing, tax rates and recoverable purchase-tax treatment (currently tax-exclusive sales and non-recoverable purchase tax capitalized into inventory).
-2. LAN binding/TLS, device enrollment and network deployment policy.
-3. Batch/expiry allocation policy (FEFO proposed).
-4. Backup scheduling/retention and encryption-at-rest approach (manual verified backup/restore implemented).
-5. Receipt template JSON schema, printing transports and bundled Urdu/Sindhi fonts.
-6. LAN TLS/device trust and target-hardware acceptance; HTTP idempotency middleware is implemented and tested.
+2. LAN binding/TLS, device-trust enforcement, rate limiting and network deployment policy (loopback guards are implemented).
+3. Final accounting classification/sign-off for `4300` purchase price variance and `5200` cash over/short, and target-hardware restore/printer/installer/GUI acceptance.
+4. Physical printing transports/spooler output, receipt template format evolution beyond HTML/JSON `{"body":"..."}` and bundled Urdu/Sindhi fonts.
+5. In-transit transfer cancellation/return and partial receipt; product images and translation/override administration; cloud sync policy.
 
 ## Zero-cost and licence policy
 

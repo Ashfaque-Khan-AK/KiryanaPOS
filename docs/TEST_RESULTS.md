@@ -1,6 +1,6 @@
 # KiryanaPOS Test Results
 
-**Run date:** 2026-12-31  
+**Run date:** 2027-01-01  
 **Configuration:** Release (`net10.0`) on Windows  
 **Environment:** Working tree at `D:\Projects\KiryanaPOS`
 
@@ -12,28 +12,33 @@ dotnet build KiryanaPOS.sln -c Release
 dotnet test KiryanaPOS.sln -c Release
 ```
 
-Observed final Release result after all follow-up changes:
+Observed final Release result after all changes:
 
 | Test assembly | Failed | Passed | Skipped | Total |
 |---|---:|---:|---:|---:|
-| KiryanaPOS.UnitTests.dll | 0 | 36 | 0 | 36 |
-| KiryanaPOS.IntegrationTests.dll | 0 | 64 | 0 | 64 |
-| **Total** | **0** | **100** | **0** | **100** |
+| KiryanaPOS.UnitTests.dll | 0 | 40 | 0 | 40 |
+| KiryanaPOS.IntegrationTests.dll | 0 | 71 | 0 | 71 |
+| **Total** | **0** | **111** | **0** | **111** |
 
 The Release solution build completed with 0 warnings and 0 errors. Integration tests use temporary file-backed SQLite databases and apply production EF migrations through the integration host. Tests are intentionally serialized because each test owns a real migrated database.
 
 ## Coverage summary
 
-### Unit tests (36)
+### Unit tests (40)
+- `ApiClientTests` (4): stable idempotency-key reuse across transport retries, new key per explicit command, bounded timeout retries mapped to `ApiTimeout`, unreachable retries mapped to `ApiUnreachable`, and GET requests without an idempotency key.
 - `LocalizationAndCalculatorTests` (4): sale invoice-discount/tax allocation, purchase invoice-discount/tax capitalization, calculator overflow rejected as validation error, localization key/placeholder parity and referenced-key/placeholder checks across `en`/`ur`/`sd` (593 keys each).
-- `MoneyAndQuantityMathTests`: integer money/line/tax rounding, proration, range validation, exact rational quantity conversion.
+- `MoneyAndQuantityMathTests`: integer money/line/tax rounding, proration, range validation, exact rational quantity conversion, spend-to-quantity conversion.
 - `WeightedAverageCostTests`: first receipt, blended receipt, issue at current average, zero-stock reset, zero-cost receipt, depletion/invalid cases.
 
-### Integration tests (64)
+### Integration tests (71)
 - `BusinessScenarioTests` (20): supplied business scenarios plus accounting/regression cases, opening float/expected cash, expired price rejection, party payment reference/trimming, return allocation rounding, rollback and concurrency checks.
-- `FeatureWorkflowTests` (5): purchase-return weighted-average accounting/variance and duplicate-line stock rollback, held-bill lifecycle/captured-price stability/replay/void, inactive barcode rejection, credit-sale refund cap/customer-credit accounting.
+- `FeatureWorkflowTests` (6): purchase-return weighted-average accounting/variance and duplicate-line stock rollback, negotiated purchase-return credit validation/variance/refund cap/reversal, held-bill lifecycle/captured-price stability/replay/void, inactive barcode rejection, credit-sale refund cap/customer-credit accounting.
 - `WorkflowTests` (8): sales/purchases/parties/cash/expenses/reports posting, cash overdraw/variance, opening float and drawer math, journal-backed statements, discounted-sale partial-return top-product revenue.
 - `ReversalTransferAndBackupTests` (8): supplier refund plus purchase-return reversal, expense reversal, standalone party payment reversal with document-linked rejection, inter-branch transfer draft/dispatch/receive through `1210` with branch validation, verified backup/restore with pre-restore copy and audit, SQLite busy-lock retry, multi-product discount/full-return top-product reconciliation, sequential partial returns on a partially paid credit sale.
+- `BatchTrackingTests` (1): batch/expiry opening stock, purchase receipts, FEFO sale allocation across batches, cross-batch sale returns, batch purchase return/reversal, adjustment, physical count, expiry report and batch-preserving inter-branch transfer.
+- `BackupEncryptionAndPrintTests` (2): scheduled/encrypted backup policy, AES-256-GCM file envelope, retention pruning, key-required restore/pre-restore safety backup; receipt templates/default switching/duplicate validation, durable render of sale/payment print jobs, status transitions, failure/retry and template deletion behavior.
+- `ReportTests` (1): stock valuation/reorder quantities and slow-moving report excluding recently sold products with remaining stock valuation.
+- `SystemManagementTests` (2): device registration upsert/fingerprint conflict/type validation/revocation/audit; in-app notification creation/channel rejection/recipient listing/unread filtering/mark-read/audit.
 - `SecurityWorkflowTests` (7): HTTP Owner setup/login/session/logout, failed-login lockout/account deactivation, permission enforcement and Owner-granted cashier permissions, cashier discount ceiling, idempotency replay/body mismatch/concurrent retry/restart persistence, idempotency expiry/in-progress/failed collision, authenticated workflow endpoint exposure.
 - `ConstraintTests` (8): SQLite check/unique/formula/stock constraints.
 - `ImmutabilityAndNumberingTests` (4): append-only/delete triggers, posted immutability, transaction-bound numbering and rollback.
@@ -41,15 +46,15 @@ The Release solution build completed with 0 warnings and 0 errors. Integration t
 - `DocumentationTests` (1): all 66 tables documented exactly once in `docs/DATABASE.md` and defined in `docs/ERD.md`.
 
 ### Business scenarios covered
-Cartons-to-bottles conversion, kg/grams conversion, fractional kg sale, weighted-average purchase cost, credit sale with customer balance, partial customer payment, customer advance application, supplier credit purchase/payable, partial supplier payment, sale return with restock/refund or credit, multi-tender cash sale with change, expense reducing expected drawer cash, insufficient stock rollback, duplicate supplier invoice rejection, simulated failed posting rollback, concurrent numbering/postings, held-bill captured pricing, credit-sale refund caps, reversals, inter-branch transfers, backup/restore and idempotency.
+Cartons-to-bottles conversion, kg/grams conversion, fractional kg sale, weighted-average purchase cost, credit sale with customer balance, partial customer payment, customer advance application, supplier credit purchase/payable, partial supplier payment, sale return with restock/refund or credit, multi-tender cash sale with change, expense reducing expected drawer cash, insufficient stock rollback, duplicate supplier invoice rejection, simulated failed posting rollback, concurrent numbering/postings, held-bill captured pricing, credit-sale refund caps, negotiated purchase-return credits, reversals, inter-branch transfers, batch/expiry FEFO flows, encrypted scheduled backup/restore, durable print job rendering/status transitions, stock/slow-moving reports, device/notification management, idempotency and desktop retry-key behavior.
 
 ## Not covered by this automated run
 
-- Desktop GUI interaction automation and fresh manual UI/RTL smoke on Windows hardware, including the new purchase-return refund/reversal, payment reversal, expense reversal and transfer controls.
-- Real printer/receipt output and bundled Urdu/Sindhi font shaping.
-- Windows installer/service installation behavior.
-- Scheduled backups, retention, encryption-at-rest and target-hardware restore drills (automated verified backup/restore round-trip passes).
-- Genuine non-loopback network rejection, LAN/TLS/device-trust behavior and two-terminal contention/acceptance.
-- Full batch/expiry allocation, deferred by policy.
+- Desktop GUI interaction automation and fresh manual UI/RTL smoke on target Windows hardware, including batch, refund, reversal, transfer, device, notification, template and print-job controls.
+- Physical printer/spooler output and bundled Urdu/Sindhi font shaping.
+- Windows installer/service startup and launcher behavior on a clean target machine.
+- Target-hardware restore drills for scheduled/encrypted backups (automated round-trip and retention tests pass).
+- Genuine two-machine non-loopback network rejection, LAN/TLS/device-trust behavior and multi-terminal contention/acceptance (startup URL guard and loopback middleware path are implemented; automated tests use local TestServer).
+- Entity translation/override administration, product images, in-transit transfer cancellation/return and cloud sync.
 
-These remain open verification/release items in `docs/KNOWN_ISSUES.md` and require approval/implementation per `docs/UPDATED_ROADMAP.md`.
+These remain open verification/release items in `docs/KNOWN_ISSUES.md` and require approval/implementation/hardware per `docs/UPDATED_ROADMAP.md`.

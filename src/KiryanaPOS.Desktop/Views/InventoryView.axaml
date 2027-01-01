@@ -15,6 +15,17 @@
           <loc:LocalizedText Key="Inventory.AdjustmentTitle" Classes="sectionTitle" />
           <StackPanel Spacing="3"><loc:LocalizedText Key="Inventory.Product" Classes="label"/><ComboBox ItemsSource="{Binding Products}" SelectedItem="{Binding SelectedProduct}"><ComboBox.ItemTemplate><DataTemplate x:DataType="catalog:ProductDto"><TextBlock Text="{Binding Name}"/></DataTemplate></ComboBox.ItemTemplate></ComboBox></StackPanel>
           <StackPanel Spacing="3"><loc:LocalizedText Key="Inventory.AdjustmentType" Classes="label"/><ComboBox ItemsSource="{Binding AdjustmentTypes}" SelectedItem="{Binding SelectedAdjustmentType}"><ComboBox.ItemTemplate><DataTemplate x:DataType="vm:InventoryAdjustmentTypeOption"><TextBlock Text="{Binding Label}"/></DataTemplate></ComboBox.ItemTemplate></ComboBox></StackPanel>
+          <StackPanel Spacing="3">
+            <loc:LocalizedText Key="Inventory.Batch" Classes="label"/>
+            <ComboBox ItemsSource="{Binding AdjustmentBatchOptions}" SelectedItem="{Binding SelectedAdjustmentBatch, Mode=TwoWay}" HorizontalAlignment="Stretch">
+              <ComboBox.ItemTemplate><DataTemplate x:DataType="vm:BatchOption"><TextBlock Text="{Binding Label}"/></DataTemplate></ComboBox.ItemTemplate>
+            </ComboBox>
+          </StackPanel>
+          <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+            <StackPanel Spacing="3"><loc:LocalizedText Key="Inventory.BatchNumber" Classes="label"/><TextBox Text="{Binding BatchNumber, Mode=TwoWay}"/></StackPanel>
+            <StackPanel Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Inventory.ManufacturingDate" Classes="label"/><TextBox Text="{Binding ManufacturingDate, Mode=TwoWay}"/></StackPanel>
+            <StackPanel Grid.Column="2" Spacing="3"><loc:LocalizedText Key="Inventory.ExpiryDate" Classes="label"/><TextBox Text="{Binding ExpiryDate, Mode=TwoWay}"/></StackPanel>
+          </Grid>
           <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
             <StackPanel Spacing="3"><loc:LocalizedText Key="Inventory.Quantity" Classes="label"/><TextBox Text="{Binding Quantity}"/></StackPanel>
             <StackPanel Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Inventory.UnitCost" Classes="label"/><TextBox Text="{Binding UnitCost}"/></StackPanel>
@@ -50,7 +61,7 @@
           </Border>
         </StackPanel>
       </Border>
-      <Grid Grid.Column="1" RowDefinitions="1.05*,0.95*" RowSpacing="14">
+      <Grid Grid.Column="1" RowDefinitions="0.9*,0.8*,0.85*" RowSpacing="14">
         <Border Classes="card" Grid.Row="0">
           <StackPanel Spacing="8">
             <StackPanel Orientation="Horizontal" Spacing="8"><loc:LocalizedText Key="Inventory.Movements" Classes="sectionTitle"/><Button Classes="secondary" Command="{Binding RefreshCommand}"><loc:LocalizedText Key="Common.Refresh"/></Button></StackPanel>
@@ -59,7 +70,7 @@
                 <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:StockMovementRow">
                   <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="3,7">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                      <StackPanel Spacing="2"><TextBlock Text="{Binding ProductName}" FontWeight="SemiBold"/><TextBlock Text="{Binding MovementType}" Classes="muted"/><TextBlock Text="{Binding DocumentNumber}" Classes="muted"/></StackPanel>
+                      <StackPanel Spacing="2"><TextBlock Text="{Binding ProductName}" FontWeight="SemiBold"/><TextBlock Text="{Binding MovementType}" Classes="muted"/><TextBlock Text="{Binding BatchText}" Classes="muted"/><TextBlock Text="{Binding DocumentNumber}" Classes="muted"/></StackPanel>
                       <StackPanel Grid.Column="1" HorizontalAlignment="Right" Spacing="2"><TextBlock Text="{Binding QuantityText}"/><TextBlock Text="{Binding BalanceText}" Classes="muted"/><TextBlock Text="{Binding CostText}" Classes="muted"/></StackPanel>
                     </Grid>
                   </Border>
@@ -70,6 +81,54 @@
         </Border>
 
         <Border Classes="card" Grid.Row="1">
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+            <StackPanel Spacing="6">
+              <loc:LocalizedText Key="Inventory.SelectedProductBatches" Classes="sectionTitle" />
+              <loc:LocalizedText Key="Inventory.NoBatches" Classes="muted" IsVisible="{Binding !HasProductBatches}" />
+              <ScrollViewer MaxHeight="170" VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding ProductBatches}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:BatchRow">
+                      <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="2,5">
+                        <StackPanel Spacing="1">
+                          <TextBlock Text="{Binding BatchNumber}" FontWeight="SemiBold" />
+                          <TextBlock Text="{Binding DatesText}" Classes="muted" FontSize="11.5" />
+                          <TextBlock Text="{Binding RemainingText}" Classes="muted" FontSize="11.5" />
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="6">
+              <loc:LocalizedText Key="Inventory.ExpiringSoon" Classes="sectionTitle" />
+              <TextBlock Text="{Binding ExpiringBatches.Count}" Classes="muted" />
+              <ScrollViewer MaxHeight="85" VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding ExpiringBatches}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:BatchRow">
+                      <TextBlock Text="{Binding ProductName}" Classes="muted" Margin="2,1" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+              <loc:LocalizedText Key="Inventory.Expired" Classes="sectionTitle" />
+              <TextBlock Text="{Binding ExpiredBatches.Count}" Classes="muted" />
+              <ScrollViewer MaxHeight="85" VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding ExpiredBatches}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:BatchRow">
+                      <TextBlock Text="{Binding ProductName}" Foreground="{DynamicResource DangerBrush}" Margin="2,1" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <Border Classes="card" Grid.Row="2">
           <StackPanel Spacing="8">
             <loc:LocalizedText Key="Inventory.TransfersTitle" Classes="sectionTitle" />
             <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
@@ -86,10 +145,16 @@
                 </ComboBox>
               </StackPanel>
             </Grid>
-            <Grid ColumnDefinitions="*,1.4*" ColumnSpacing="8">
-              <StackPanel Spacing="3"><loc:LocalizedText Key="Inventory.Quantity" Classes="label"/><TextBox Text="{Binding TransferQuantity, Mode=TwoWay}"/></StackPanel>
-              <StackPanel Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Inventory.Notes" Classes="label"/><TextBox Text="{Binding TransferNotes, Mode=TwoWay}"/></StackPanel>
+            <Grid ColumnDefinitions="0.8*,1.2*" ColumnSpacing="8">
+              <StackPanel Spacing="3">
+                <loc:LocalizedText Key="Inventory.Batch" Classes="label" />
+                <ComboBox ItemsSource="{Binding TransferBatchOptions}" SelectedItem="{Binding SelectedTransferBatch, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                  <ComboBox.ItemTemplate><DataTemplate x:DataType="vm:BatchOption"><TextBlock Text="{Binding Label}"/></DataTemplate></ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Inventory.Quantity" Classes="label"/><TextBox Text="{Binding TransferQuantity, Mode=TwoWay}"/></StackPanel>
             </Grid>
+            <StackPanel Spacing="3"><loc:LocalizedText Key="Inventory.Notes" Classes="label"/><TextBox Text="{Binding TransferNotes, Mode=TwoWay}"/></StackPanel>
             <Button Classes="secondary" Command="{Binding CreateTransferCommand}" HorizontalAlignment="Left">
               <loc:LocalizedText Key="Inventory.CreateTransfer" />
             </Button>

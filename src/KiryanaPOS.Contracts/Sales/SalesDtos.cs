@@ -70,7 +70,9 @@ public sealed record SaleDetailItemDto(
     long ReturnedQuantityMilli,
     long ReturnableQuantityMilli,
     long UnitCostMicroPaisa,
-    long CostOfGoodsSoldPaisa);
+    long CostOfGoodsSoldPaisa,
+    Guid? ProductBatchId = null,
+    string? BatchNumber = null);
 
 public sealed record SaleDetailDto(
     Guid Id,

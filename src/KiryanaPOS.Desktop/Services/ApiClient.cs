@@ -1,13 +1,16 @@
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Net.Http.Headers;
 using KiryanaPOS.Contracts.Cash;
 using KiryanaPOS.Contracts.Catalog;
 using KiryanaPOS.Contracts.Parties;
+using KiryanaPOS.Contracts.Printing;
 using KiryanaPOS.Contracts.Purchasing;
 using KiryanaPOS.Contracts.Reports;
 using KiryanaPOS.Contracts.Sales;
 using KiryanaPOS.Contracts.Setup;
+using KiryanaPOS.Contracts.System;
 
 namespace KiryanaPOS.Desktop.Services;
 
@@ -24,18 +27,27 @@ public sealed class ApiClient
         PropertyNameCaseInsensitive = true
     };
 
+    private const int MaxTransportAttempts = 3;
     private readonly HttpClient _http;
+    private readonly TimeSpan _retryDelay;
 
     public ApiClient(string? baseUrl = null)
+        : this(baseUrl, handler: null, retryDelay: null)
+    {
+    }
+
+    /// <summary>Test seam for injecting a custom transport handler and short retry delay.</summary>
+    public ApiClient(string? baseUrl, HttpMessageHandler? handler, TimeSpan? retryDelay = null)
     {
         var configured = baseUrl
             ?? Environment.GetEnvironmentVariable("KIRYANA_API_URL")
             ?? DefaultBaseUrl;
-        _http = new HttpClient
-        {
-            BaseAddress = new Uri(configured.TrimEnd('/') + "/"),
-            Timeout = TimeSpan.FromSeconds(30)
-        };
+        _http = handler is null
+            ? new HttpClient()
+            : new HttpClient(handler, disposeHandler: false);
+        _http.BaseAddress = new Uri(configured.TrimEnd('/') + "/");
+        _http.Timeout = TimeSpan.FromSeconds(30);
+        _retryDelay = retryDelay ?? TimeSpan.FromMilliseconds(150);
     }
 
     public string BaseAddress => _http.BaseAddress?.ToString() ?? DefaultBaseUrl;
@@ -90,8 +102,34 @@ public sealed class ApiClient
     public Task<BackupHistoryDto> CreateBackupAsync(CancellationToken cancellationToken = default) =>
         SendAsync<BackupHistoryDto>(HttpMethod.Post, "api/backups", null, cancellationToken);
 
+    public Task<BackupPolicyDto> GetBackupPolicyAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<BackupPolicyDto>(HttpMethod.Get, "api/backups/policy", null, cancellationToken);
+
     public Task<BackupRestoreResultDto> RestoreBackupAsync(Guid backupId, CancellationToken cancellationToken = default) =>
         SendAsync<BackupRestoreResultDto>(HttpMethod.Post, $"api/backups/{backupId}/restore", null, cancellationToken);
+
+    public Task<IReadOnlyList<ReceiptTemplateDto>> GetReceiptTemplatesAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<ReceiptTemplateDto>>(HttpMethod.Get, "api/print/templates", null, cancellationToken);
+
+    public Task<ReceiptTemplateDto> SaveReceiptTemplateAsync(SaveReceiptTemplateRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<ReceiptTemplateDto>(HttpMethod.Post, "api/print/templates", request, cancellationToken);
+
+    public Task DeleteReceiptTemplateAsync(Guid id, CancellationToken cancellationToken = default) =>
+        SendNoContentAsync(HttpMethod.Delete, $"api/print/templates/{id}", null, cancellationToken);
+
+    public Task<PrintJobDto> CreatePrintJobAsync(CreatePrintJobRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<PrintJobDto>(HttpMethod.Post, "api/print/jobs", request, cancellationToken);
+
+    public Task<IReadOnlyList<PrintJobDto>> GetPrintJobsAsync(Guid? documentId = null, string? status = null, int limit = 100, CancellationToken cancellationToken = default)
+    {
+        var query = new List<string> { $"limit={limit}" };
+        if (documentId is not null) query.Add($"documentId={documentId}");
+        if (!string.IsNullOrWhiteSpace(status)) query.Add($"status={Uri.EscapeDataString(status)}");
+        return SendAsync<IReadOnlyList<PrintJobDto>>(HttpMethod.Get, "api/print/jobs?" + string.Join("&", query), null, cancellationToken);
+    }
+
+    public Task<PrintJobDto> UpdatePrintJobStatusAsync(Guid id, UpdatePrintJobStatusRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<PrintJobDto>(HttpMethod.Post, $"api/print/jobs/{id}/status", request, cancellationToken);
 
     public Task SaveStoreSettingsAsync(SaveStoreSettingsRequest request, CancellationToken cancellationToken = default) =>
         SendNoContentAsync(HttpMethod.Put, "api/settings/store", request, cancellationToken);
@@ -131,6 +169,16 @@ public sealed class ApiClient
 
     public Task<IReadOnlyList<StockMovementDto>> GetStockMovementsAsync(Guid? productId = null, CancellationToken cancellationToken = default) =>
         SendAsync<IReadOnlyList<StockMovementDto>>(HttpMethod.Get, productId is null ? "api/inventory/movements" : $"api/inventory/movements?productId={productId}", null, cancellationToken);
+
+    public Task<IReadOnlyList<ProductBatchDto>> GetBatchesAsync(Guid? productId = null, bool includeEmpty = true, CancellationToken cancellationToken = default)
+    {
+        var query = new List<string> { $"includeEmpty={(includeEmpty ? "true" : "false")}" };
+        if (productId is not null) query.Add($"productId={productId}");
+        return SendAsync<IReadOnlyList<ProductBatchDto>>(HttpMethod.Get, "api/inventory/batches?" + string.Join("&", query), null, cancellationToken);
+    }
+
+    public Task<InventoryBatchReportDto> GetBatchReportAsync(int withinDays = 30, CancellationToken cancellationToken = default) =>
+        SendAsync<InventoryBatchReportDto>(HttpMethod.Get, $"api/inventory/batches/report?withinDays={withinDays}", null, cancellationToken);
 
     public Task<StockAdjustmentResultDto> CreateStockAdjustmentAsync(CreateStockAdjustmentRequest request, CancellationToken cancellationToken = default) =>
         SendAsync<StockAdjustmentResultDto>(HttpMethod.Post, "api/inventory/adjustments", request, cancellationToken);
@@ -247,54 +295,122 @@ public sealed class ApiClient
             null,
             cancellationToken);
 
+    public Task<StockReportDto> GetStockReportAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<StockReportDto>(HttpMethod.Get, "api/reports/stock", null, cancellationToken);
+
+    public Task<SlowMovingStockReportDto> GetSlowMovingStockReportAsync(int days = 90, CancellationToken cancellationToken = default) =>
+        SendAsync<SlowMovingStockReportDto>(HttpMethod.Get, $"api/reports/slow-moving?days={days}", null, cancellationToken);
+
+    public Task<InventoryBatchReportDto> GetExpiryReportAsync(int withinDays = 30, CancellationToken cancellationToken = default) =>
+        SendAsync<InventoryBatchReportDto>(HttpMethod.Get, $"api/reports/expiry?withinDays={withinDays}", null, cancellationToken);
+
+    public Task<IReadOnlyList<DeviceRegistrationDto>> GetDevicesAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<DeviceRegistrationDto>>(HttpMethod.Get, "api/devices", null, cancellationToken);
+
+    public Task<DeviceRegistrationDto> RegisterDeviceAsync(RegisterDeviceRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<DeviceRegistrationDto>(HttpMethod.Post, "api/devices", request, cancellationToken);
+
+    public Task<DeviceRegistrationDto> RevokeDeviceAsync(Guid id, CancellationToken cancellationToken = default) =>
+        SendAsync<DeviceRegistrationDto>(HttpMethod.Post, $"api/devices/{id}/revoke", null, cancellationToken);
+
+    public Task<IReadOnlyList<NotificationLogDto>> GetNotificationsAsync(int limit = 100, bool unreadOnly = false, CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<NotificationLogDto>>(HttpMethod.Get, $"api/notifications?limit={limit}&unreadOnly={(unreadOnly ? "true" : "false")}", null, cancellationToken);
+
+    public Task<NotificationLogDto> CreateNotificationAsync(CreateNotificationRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<NotificationLogDto>(HttpMethod.Post, "api/notifications", request, cancellationToken);
+
+    public Task<NotificationLogDto> MarkNotificationReadAsync(Guid id, CancellationToken cancellationToken = default) =>
+        SendAsync<NotificationLogDto>(HttpMethod.Post, $"api/notifications/{id}/read", null, cancellationToken);
+
     private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(method, path);
-        if (body is not null)
+        using var response = await SendWithRetryAsync(method, path, body, cancellationToken);
+        if (!response.IsSuccessStatusCode)
         {
-            request.Content = JsonContent.Create(body, options: JsonOptions);
+            throw await BuildExceptionAsync(response, cancellationToken);
         }
 
-        HttpResponseMessage response;
         try
         {
-            response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            var result = await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken);
+            return result ?? throw new PosApiException("invalid_response", (int)response.StatusCode, "The API returned an empty response.");
         }
-        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        catch (JsonException exception)
         {
-            throw new PosApiException("api_timeout", 0, "The local API did not respond in time.", exception);
-        }
-        catch (HttpRequestException exception)
-        {
-            throw new PosApiException("api_unreachable", 0, exception.Message, exception);
-        }
-
-        using (response)
-        {
-            if (!response.IsSuccessStatusCode)
-            {
-                throw await BuildExceptionAsync(response, cancellationToken);
-            }
-
-            try
-            {
-                var result = await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken);
-                return result ?? throw new PosApiException("invalid_response", (int)response.StatusCode, "The API returned an empty response.");
-            }
-            catch (JsonException exception)
-            {
-                throw new PosApiException("invalid_response", (int)response.StatusCode, exception.Message, exception);
-            }
+            throw new PosApiException("invalid_response", (int)response.StatusCode, exception.Message, exception);
         }
     }
 
     private async Task SendNoContentAsync(HttpMethod method, string path, object? body, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(method, path);
-        if (body is not null) request.Content = JsonContent.Create(body, options: JsonOptions);
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (!response.IsSuccessStatusCode) throw await BuildExceptionAsync(response, cancellationToken);
+        using var response = await SendWithRetryAsync(method, path, body, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await BuildExceptionAsync(response, cancellationToken);
+        }
     }
+
+    /// <summary>
+    /// Builds one stable idempotency key per logical command and reuses it for every
+    /// transport retry. An explicit user retry is a new logical command and therefore a new key.
+    /// </summary>
+    private async Task<HttpResponseMessage> SendWithRetryAsync(
+        HttpMethod method,
+        string path,
+        object? body,
+        CancellationToken cancellationToken)
+    {
+        var payload = body is null ? null : JsonSerializer.Serialize(body, JsonOptions);
+        string? idempotencyKey = IsMutating(method) ? Guid.NewGuid().ToString("N") : null;
+        for (var attempt = 1; ; attempt++)
+        {
+            using var request = new HttpRequestMessage(method, path);
+            if (payload is not null)
+            {
+                request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+            }
+
+            if (idempotencyKey is not null)
+            {
+                request.Headers.TryAddWithoutValidation("Idempotency-Key", idempotencyKey);
+            }
+
+            try
+            {
+                return await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            }
+            catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && attempt < MaxTransportAttempts)
+            {
+                await DelayBeforeRetryAsync(attempt, cancellationToken);
+                _ = exception;
+            }
+            catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new PosApiException("api_timeout", 0, "The local API did not respond in time.", exception);
+            }
+            catch (HttpRequestException exception) when (attempt < MaxTransportAttempts)
+            {
+                await DelayBeforeRetryAsync(attempt, cancellationToken);
+                _ = exception;
+            }
+            catch (HttpRequestException exception)
+            {
+                throw new PosApiException("api_unreachable", 0, exception.Message, exception);
+            }
+        }
+    }
+
+    private async Task DelayBeforeRetryAsync(int attempt, CancellationToken cancellationToken)
+    {
+        var delay = TimeSpan.FromMilliseconds(_retryDelay.TotalMilliseconds * attempt);
+        if (delay > TimeSpan.Zero)
+        {
+            await Task.Delay(delay, cancellationToken);
+        }
+    }
+
+    private static bool IsMutating(HttpMethod method) =>
+        method == HttpMethod.Post || method == HttpMethod.Put || method == HttpMethod.Patch || method == HttpMethod.Delete;
 
     private static async Task<PosApiException> BuildExceptionAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {

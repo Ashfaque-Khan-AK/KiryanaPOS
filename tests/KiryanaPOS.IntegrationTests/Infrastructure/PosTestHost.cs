@@ -2,6 +2,7 @@ using KiryanaPOS.Application.Abstractions;
 using KiryanaPOS.Contracts.Cash;
 using KiryanaPOS.Contracts.Catalog;
 using KiryanaPOS.Contracts.Parties;
+using KiryanaPOS.Contracts.Printing;
 using KiryanaPOS.Contracts.Purchasing;
 using KiryanaPOS.Contracts.Reports;
 using KiryanaPOS.Contracts.Sales;
@@ -91,10 +92,33 @@ internal sealed class PosTestHost : IAsyncDisposable
         return await action(new ReportService(context));
     }
 
-    public async Task<TResult> BackupAsync<TResult>(Func<IBackupService, Task<TResult>> action)
+    public async Task<TResult> BackupAsync<TResult>(Func<IBackupService, Task<TResult>> action) =>
+        await BackupAsync(new Dictionary<string, string?>(), action);
+
+    public async Task<TResult> BackupAsync<TResult>(
+        IReadOnlyDictionary<string, string?> settings,
+        Func<IBackupService, Task<TResult>> action)
     {
         await using var context = CreateContext();
-        return await action(new BackupService(context, new EmptyConfiguration()));
+        return await action(new BackupService(context, new DictionaryConfiguration(settings)));
+    }
+
+    public async Task<TResult> PrintAsync<TResult>(Func<IPrintService, Task<TResult>> action)
+    {
+        await using var context = CreateContext();
+        return await action(new PrintService(context));
+    }
+
+    public async Task PrintAsync(Func<IPrintService, Task> action)
+    {
+        await using var context = CreateContext();
+        await action(new PrintService(context));
+    }
+
+    public async Task<TResult> SystemAsync<TResult>(Func<ISystemManagementService, Task<TResult>> action)
+    {
+        await using var context = CreateContext();
+        return await action(new SystemManagementService(context));
     }
 
     public async ValueTask DisposeAsync()
@@ -107,6 +131,23 @@ internal sealed class PosTestHost : IAsyncDisposable
         public string? this[string key]
         {
             get => null;
+            set => throw new NotSupportedException();
+        }
+
+        public IEnumerable<IConfigurationSection> GetChildren() => [];
+
+        public IChangeToken GetReloadToken() => throw new NotSupportedException();
+
+        public IConfigurationSection GetSection(string key) => throw new NotSupportedException();
+    }
+
+    private sealed class DictionaryConfiguration(IReadOnlyDictionary<string, string?> values) : IConfiguration
+    {
+        private readonly Dictionary<string, string?> _values = new(values, StringComparer.OrdinalIgnoreCase);
+
+        public string? this[string key]
+        {
+            get => _values.GetValueOrDefault(key);
             set => throw new NotSupportedException();
         }
 

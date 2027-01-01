@@ -91,6 +91,12 @@ public sealed class SalesService : ISalesService
             .Select(item => new { item.Id, item.Name, item.IsCashDrawer })
             .ToDictionaryAsync(item => item.Id, cancellationToken);
 
+        var itemBatchIds = items.Where(item => item.ProductBatchId is not null).Select(item => item.ProductBatchId!.Value).Distinct().ToList();
+        var itemBatchNumbers = itemBatchIds.Count == 0
+            ? new Dictionary<Guid, string>()
+            : await _db.ProductBatches
+                .Where(item => itemBatchIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.BatchNumber, cancellationToken);
         var itemDtos = items.Select(item =>
         {
             var returned = returnedQuantities.GetValueOrDefault(item.Id);
@@ -110,7 +116,9 @@ public sealed class SalesService : ISalesService
                 returned,
                 returnable,
                 item.UnitCostMicroPaisa,
-                item.CostOfGoodsSoldPaisa);
+                item.CostOfGoodsSoldPaisa,
+                item.ProductBatchId,
+                item.ProductBatchId is { } batchId ? itemBatchNumbers.GetValueOrDefault(batchId) : null);
         }).ToList();
 
         var paymentDtos = payments
@@ -315,6 +323,12 @@ public sealed class SalesService : ISalesService
         var runningAvg = trackedProductIds.ToDictionary(
             id => id,
             id => balances.TryGetValue(id, out var balance) ? balance.AverageCostMicroPaisa : 0);
+        var batchCandidates = new Dictionary<Guid, List<ProductBatch>>();
+        foreach (var productId in trackedProductIds)
+        {
+            batchCandidates[productId] = await BatchSupport.LoadIssueCandidatesAsync(
+                _db, context.Branch.Id, productId, context.BusinessDate, cancellationToken);
+        }
 
         var issuePlans = new List<IssuePlan>(resolvedLines.Count);
         long cogsTotal = 0;
@@ -322,7 +336,7 @@ public sealed class SalesService : ISalesService
         {
             if (!line.Product.IsStockTracked)
             {
-                issuePlans.Add(new IssuePlan(0, 0, 0, 0));
+                issuePlans.Add(new IssuePlan(0, 0, 0, 0, 0, []));
                 continue;
             }
 
@@ -336,10 +350,22 @@ public sealed class SalesService : ISalesService
             var cogs = WeightedAverageCost.ValuePaisa(line.BaseQuantityMilli, currentAvg);
             var afterQty = checked(currentQty - line.BaseQuantityMilli);
             var afterAvg = WeightedAverageCost.AverageAfterIssue(currentQty, currentAvg, line.BaseQuantityMilli);
+            IReadOnlyList<BatchAllocation> allocations = [];
+            if (line.Product.IsBatchTracked)
+            {
+                var allocated = BatchSupport.Allocate(batchCandidates[line.Product.Id], line.BaseQuantityMilli, line.Product.Name);
+                foreach (var allocation in allocated)
+                {
+                    BatchSupport.Issue(allocation.Batch, allocation.QuantityMilli, now, context.Operator.Id);
+                }
+
+                allocations = allocated;
+            }
+
             runningQty[line.Product.Id] = afterQty;
             runningAvg[line.Product.Id] = afterAvg;
             cogsTotal = checked(cogsTotal + cogs);
-            issuePlans.Add(new IssuePlan(currentAvg, cogs, afterQty, afterAvg));
+            issuePlans.Add(new IssuePlan(currentQty, currentAvg, cogs, afterQty, afterAvg, allocations));
         }
 
         var hasSaleJournal = calculation.GrandTotalPaisa > 0 || cogsTotal > 0;
@@ -402,7 +428,7 @@ public sealed class SalesService : ISalesService
                 LineNumber = index + 1,
                 ProductId = line.Product.Id,
                 ProductUnitId = line.ProductUnit.Id,
-                ProductBatchId = null,
+                ProductBatchId = plan.BatchAllocations.Count == 1 ? plan.BatchAllocations[0].Batch.Id : null,
                 ProductNameSnapshot = line.Product.Name,
                 UnitNameSnapshot = line.Unit.Name,
                 BarcodeSnapshot = null,
@@ -427,25 +453,64 @@ public sealed class SalesService : ISalesService
             if (line.Product.IsStockTracked)
             {
                 var balance = balances[line.Product.Id];
-                _db.StockMovements.Add(new StockMovement
+                if (plan.BatchAllocations.Count == 0)
                 {
-                    StoreId = context.Store.Id,
-                    BranchId = context.Branch.Id,
-                    ProductId = line.Product.Id,
-                    MovementType = StockMovementType.Sale,
-                    QuantityInMilli = 0,
-                    QuantityOutMilli = line.BaseQuantityMilli,
-                    UnitCostMicroPaisa = plan.UnitCostMicroPaisa,
-                    TotalCostPaisa = plan.CogsPaisa,
-                    BalanceAfterMilli = plan.BalanceAfterMilli,
-                    SourceDocumentType = DocumentType.Sale,
-                    SourceDocumentId = sale.Id,
-                    SourceDocumentNumber = saleNumber,
-                    SourceLineId = item.Id,
-                    OccurredAtUtc = now,
-                    CreatedAtUtc = now,
-                    CreatedByUserId = context.Operator.Id
-                });
+                    _db.StockMovements.Add(new StockMovement
+                    {
+                        StoreId = context.Store.Id,
+                        BranchId = context.Branch.Id,
+                        ProductId = line.Product.Id,
+                        MovementType = StockMovementType.Sale,
+                        QuantityInMilli = 0,
+                        QuantityOutMilli = line.BaseQuantityMilli,
+                        UnitCostMicroPaisa = plan.UnitCostMicroPaisa,
+                        TotalCostPaisa = plan.CogsPaisa,
+                        BalanceAfterMilli = plan.BalanceAfterMilli,
+                        SourceDocumentType = DocumentType.Sale,
+                        SourceDocumentId = sale.Id,
+                        SourceDocumentNumber = saleNumber,
+                        SourceLineId = item.Id,
+                        OccurredAtUtc = now,
+                        CreatedAtUtc = now,
+                        CreatedByUserId = context.Operator.Id
+                    });
+                }
+                else
+                {
+                    var balanceCursor = plan.BalanceBeforeMilli;
+                    var remainingCost = plan.CogsPaisa;
+                    for (var allocationIndex = 0; allocationIndex < plan.BatchAllocations.Count; allocationIndex++)
+                    {
+                        var allocation = plan.BatchAllocations[allocationIndex];
+                        var isLast = allocationIndex == plan.BatchAllocations.Count - 1;
+                        var movementCost = isLast
+                            ? remainingCost
+                            : Math.Min(remainingCost, WeightedAverageCost.ValuePaisa(allocation.QuantityMilli, plan.UnitCostMicroPaisa));
+                        remainingCost -= movementCost;
+                        balanceCursor -= allocation.QuantityMilli;
+                        _db.StockMovements.Add(new StockMovement
+                        {
+                            StoreId = context.Store.Id,
+                            BranchId = context.Branch.Id,
+                            ProductId = line.Product.Id,
+                            ProductBatchId = allocation.Batch.Id,
+                            MovementType = StockMovementType.Sale,
+                            QuantityInMilli = 0,
+                            QuantityOutMilli = allocation.QuantityMilli,
+                            UnitCostMicroPaisa = plan.UnitCostMicroPaisa,
+                            TotalCostPaisa = movementCost,
+                            BalanceAfterMilli = balanceCursor,
+                            SourceDocumentType = DocumentType.Sale,
+                            SourceDocumentId = sale.Id,
+                            SourceDocumentNumber = saleNumber,
+                            SourceLineId = item.Id,
+                            OccurredAtUtc = now.AddTicks(allocationIndex),
+                            CreatedAtUtc = now.AddTicks(allocationIndex),
+                            CreatedByUserId = context.Operator.Id
+                        });
+                    }
+                }
+
                 balance.QuantityMilli = plan.BalanceAfterMilli;
                 balance.AverageCostMicroPaisa = plan.AverageAfterMicroPaisa;
                 balance.UpdatedAtUtc = now;
@@ -905,6 +970,57 @@ public sealed class SalesService : ISalesService
             .Where(item => requestedProductIds.Contains(item.Id) && item.StoreId == context.Store.Id)
             .ToDictionaryAsync(item => item.Id, cancellationToken);
 
+        var batchTrackedSaleItemIds = saleItems
+            .Where(item => products.TryGetValue(item.ProductId, out var product) && product.IsBatchTracked)
+            .Select(item => item.Id)
+            .ToList();
+        var originalBatchMovements = batchTrackedSaleItemIds.Count == 0
+            ? []
+            : await _db.StockMovements
+                .Where(item => item.SourceDocumentType == DocumentType.Sale
+                               && item.SourceDocumentId == sale.Id
+                               && item.ProductBatchId != null
+                               && item.SourceLineId != null
+                               && batchTrackedSaleItemIds.Contains(item.SourceLineId.Value))
+                .OrderBy(item => item.CreatedAtUtc)
+                .ThenByDescending(item => item.BalanceAfterMilli)
+                .ThenBy(item => item.Id)
+                .ToListAsync(cancellationToken);
+        var priorReturnItemToSaleItem = priorReturnItems.ToDictionary(item => item.Id, item => item.SaleItemId);
+        var priorReturnItemIds = priorReturnItemToSaleItem.Keys.ToList();
+        var priorRestoreMovements = priorReturnIds.Count == 0 || priorReturnItemIds.Count == 0
+            ? []
+            : await _db.StockMovements
+                .Where(item => item.SourceDocumentType == DocumentType.SaleReturn
+                               && priorReturnIds.Contains(item.SourceDocumentId!.Value)
+                               && item.MovementType == StockMovementType.SaleReturn
+                               && item.ProductBatchId != null
+                               && item.SourceLineId != null
+                               && priorReturnItemIds.Contains(item.SourceLineId.Value))
+                .ToListAsync(cancellationToken);
+        var priorRestoredByBatch = new Dictionary<(Guid SaleItemId, Guid BatchId), long>();
+        foreach (var movement in priorRestoreMovements)
+        {
+            if (movement.SourceLineId is { } sourceLineId
+                && movement.ProductBatchId is { } batchId
+                && priorReturnItemToSaleItem.TryGetValue(sourceLineId, out var saleItemId))
+            {
+                var key = (saleItemId, batchId);
+                priorRestoredByBatch[key] = checked(priorRestoredByBatch.GetValueOrDefault(key) + movement.QuantityInMilli);
+            }
+        }
+
+        var referencedBatchIds = originalBatchMovements
+            .Where(item => item.ProductBatchId is not null)
+            .Select(item => item.ProductBatchId!.Value)
+            .Distinct()
+            .ToList();
+        var referencedBatches = referencedBatchIds.Count == 0
+            ? new Dictionary<Guid, ProductBatch>()
+            : await _db.ProductBatches
+                .Where(item => item.BranchId == context.Branch.Id && referencedBatchIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, cancellationToken);
+
         var returnPlans = new List<ReturnLinePlan>(request.Items.Count);
         long subtotal = 0;
         long taxTotal = 0;
@@ -920,11 +1036,6 @@ public sealed class SalesService : ISalesService
             if (!products.TryGetValue(original.ProductId, out var product))
             {
                 throw AppException.Validation("invalid_return_line", "The product on a return line was not found.");
-            }
-
-            if (product.IsBatchTracked)
-            {
-                throw AppException.Validation("batch_tracking_not_supported", "Batch-tracked returns are not enabled in this release.");
             }
 
             var beforeQty = priorQty.GetValueOrDefault(original.Id);
@@ -982,6 +1093,56 @@ public sealed class SalesService : ISalesService
                 ? remainingCost
                 : Math.Min(remainingCost, WeightedAverageCost.ValuePaisa(baseQuantity, original.UnitCostMicroPaisa));
             var restoredCost = restock ? costShare : 0;
+            var batchRestores = new List<BatchAllocation>();
+            if (restock && product.IsBatchTracked)
+            {
+                var movements = originalBatchMovements
+                    .Where(item => item.SourceLineId == original.Id && item.ProductBatchId is not null)
+                    .ToList();
+                if (movements.Count == 0)
+                {
+                    throw AppException.Validation("batch_history_missing", $"The original sale line for {product.Name} has no batch allocation history.");
+                }
+
+                var consumedByBatch = movements
+                    .GroupBy(item => item.ProductBatchId!.Value)
+                    .ToDictionary(group => group.Key, group => group.Sum(item => item.QuantityOutMilli));
+                var restoreQuantity = baseQuantity;
+                foreach (var movement in movements)
+                {
+                    if (restoreQuantity == 0)
+                    {
+                        break;
+                    }
+
+                    var batchId = movement.ProductBatchId!.Value;
+                    if (!referencedBatches.TryGetValue(batchId, out var batch))
+                    {
+                        throw AppException.Conflict("batch_not_found", $"A batch consumed by the original sale line for {product.Name} was not found.");
+                    }
+
+                    if (!consumedByBatch.Remove(batchId, out var consumed))
+                    {
+                        continue;
+                    }
+
+                    var alreadyRestored = priorRestoredByBatch.GetValueOrDefault((original.Id, batchId));
+                    var available = Math.Max(0, consumed - alreadyRestored);
+                    var take = Math.Min(available, restoreQuantity);
+                    if (take <= 0)
+                    {
+                        continue;
+                    }
+
+                    batchRestores.Add(new BatchAllocation(batch, take));
+                    restoreQuantity -= take;
+                }
+
+                if (restoreQuantity > 0)
+                {
+                    throw AppException.Conflict("batch_return_exceeds_sold", $"The return quantity for {product.Name} exceeds the batch quantities sold.");
+                }
+            }
 
             subtotal = checked(subtotal + netRevenue);
             taxTotal = checked(taxTotal + tax);
@@ -1008,7 +1169,8 @@ public sealed class SalesService : ISalesService
                 netRevenue,
                 restock,
                 original.UnitCostMicroPaisa,
-                restoredCost));
+                restoredCost,
+                batchRestores));
         }
 
         var grandTotal = checked(subtotal + taxTotal);
@@ -1117,7 +1279,7 @@ public sealed class SalesService : ISalesService
                 SaleItemId = plan.OriginalSaleItem.Id,
                 ProductId = plan.OriginalSaleItem.ProductId,
                 ProductUnitId = plan.OriginalSaleItem.ProductUnitId,
-                ProductBatchId = plan.OriginalSaleItem.ProductBatchId,
+                ProductBatchId = plan.BatchRestores.Count == 1 ? plan.BatchRestores[0].Batch.Id : plan.OriginalSaleItem.ProductBatchId,
                 ProductNameSnapshot = plan.OriginalSaleItem.ProductNameSnapshot,
                 UnitNameSnapshot = plan.OriginalSaleItem.UnitNameSnapshot,
                 QuantityMilli = plan.QuantityMilli,
@@ -1154,6 +1316,7 @@ public sealed class SalesService : ISalesService
                     balances[plan.Product.Id] = balance;
                 }
 
+                var balanceBefore = balance.QuantityMilli;
                 var newAverage = WeightedAverageCost.ApplyReceipt(
                     balance.QuantityMilli,
                     balance.AverageCostMicroPaisa,
@@ -1163,25 +1326,64 @@ public sealed class SalesService : ISalesService
                 balance.AverageCostMicroPaisa = newAverage;
                 balance.UpdatedAtUtc = now;
 
-                _db.StockMovements.Add(new StockMovement
+                if (plan.BatchRestores.Count == 0)
                 {
-                    StoreId = context.Store.Id,
-                    BranchId = context.Branch.Id,
-                    ProductId = plan.Product.Id,
-                    MovementType = StockMovementType.SaleReturn,
-                    QuantityInMilli = plan.BaseQuantityMilli,
-                    QuantityOutMilli = 0,
-                    UnitCostMicroPaisa = plan.UnitCostMicroPaisa,
-                    TotalCostPaisa = plan.InventoryCostRestoredPaisa,
-                    BalanceAfterMilli = balance.QuantityMilli,
-                    SourceDocumentType = DocumentType.SaleReturn,
-                    SourceDocumentId = saleReturn.Id,
-                    SourceDocumentNumber = returnNumber,
-                    SourceLineId = returnItem.Id,
-                    OccurredAtUtc = now,
-                    CreatedAtUtc = now,
-                    CreatedByUserId = context.Operator.Id
-                });
+                    _db.StockMovements.Add(new StockMovement
+                    {
+                        StoreId = context.Store.Id,
+                        BranchId = context.Branch.Id,
+                        ProductId = plan.Product.Id,
+                        MovementType = StockMovementType.SaleReturn,
+                        QuantityInMilli = plan.BaseQuantityMilli,
+                        QuantityOutMilli = 0,
+                        UnitCostMicroPaisa = plan.UnitCostMicroPaisa,
+                        TotalCostPaisa = plan.InventoryCostRestoredPaisa,
+                        BalanceAfterMilli = balance.QuantityMilli,
+                        SourceDocumentType = DocumentType.SaleReturn,
+                        SourceDocumentId = saleReturn.Id,
+                        SourceDocumentNumber = returnNumber,
+                        SourceLineId = returnItem.Id,
+                        OccurredAtUtc = now,
+                        CreatedAtUtc = now,
+                        CreatedByUserId = context.Operator.Id
+                    });
+                }
+                else
+                {
+                    var balanceCursor = balanceBefore;
+                    var remainingRestoreCost = plan.InventoryCostRestoredPaisa;
+                    for (var restoreIndex = 0; restoreIndex < plan.BatchRestores.Count; restoreIndex++)
+                    {
+                        var restore = plan.BatchRestores[restoreIndex];
+                        var isLast = restoreIndex == plan.BatchRestores.Count - 1;
+                        var movementCost = isLast
+                            ? remainingRestoreCost
+                            : Math.Min(remainingRestoreCost, WeightedAverageCost.ValuePaisa(restore.QuantityMilli, plan.UnitCostMicroPaisa));
+                        remainingRestoreCost -= movementCost;
+                        BatchSupport.Restore(restore.Batch, restore.QuantityMilli, now, context.Operator.Id);
+                        balanceCursor += restore.QuantityMilli;
+                        _db.StockMovements.Add(new StockMovement
+                        {
+                            StoreId = context.Store.Id,
+                            BranchId = context.Branch.Id,
+                            ProductId = plan.Product.Id,
+                            ProductBatchId = restore.Batch.Id,
+                            MovementType = StockMovementType.SaleReturn,
+                            QuantityInMilli = restore.QuantityMilli,
+                            QuantityOutMilli = 0,
+                            UnitCostMicroPaisa = plan.UnitCostMicroPaisa,
+                            TotalCostPaisa = movementCost,
+                            BalanceAfterMilli = balanceCursor,
+                            SourceDocumentType = DocumentType.SaleReturn,
+                            SourceDocumentId = saleReturn.Id,
+                            SourceDocumentNumber = returnNumber,
+                            SourceLineId = returnItem.Id,
+                            OccurredAtUtc = now,
+                            CreatedAtUtc = now,
+                            CreatedByUserId = context.Operator.Id
+                        });
+                    }
+                }
             }
         }
 
@@ -1425,11 +1627,6 @@ public sealed class SalesService : ISalesService
                 throw AppException.Validation("product_inactive", $"{product.Name} is inactive and cannot be sold.");
             }
 
-            if (product.IsBatchTracked)
-            {
-                throw AppException.Validation("batch_tracking_not_supported", "Batch-tracked sales are not enabled in this release.");
-            }
-
             ProductUnit? productUnit;
             if (line.ProductUnitId is { } unitId)
             {
@@ -1513,10 +1710,12 @@ public sealed class SalesService : ISalesService
         long ChangePaisa);
 
     private sealed record IssuePlan(
+        long BalanceBeforeMilli,
         long UnitCostMicroPaisa,
         long CogsPaisa,
         long BalanceAfterMilli,
-        long AverageAfterMicroPaisa);
+        long AverageAfterMicroPaisa,
+        IReadOnlyList<BatchAllocation> BatchAllocations);
 
     private sealed record ReturnLinePlan(
         SaleItem OriginalSaleItem,
@@ -1533,5 +1732,6 @@ public sealed class SalesService : ISalesService
         long NetRevenuePaisa,
         bool RestockInventory,
         long UnitCostMicroPaisa,
-        long InventoryCostRestoredPaisa);
+        long InventoryCostRestoredPaisa,
+        IReadOnlyList<BatchAllocation> BatchRestores);
 }

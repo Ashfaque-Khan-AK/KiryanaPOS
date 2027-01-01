@@ -8,6 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\KiryanaPOS.Domain\KiryanaPOS.Domain.csproj" />
     <ProjectReference Include="..\..\src\KiryanaPOS.Application\KiryanaPOS.Application.csproj" />
+    <ProjectReference Include="..\..\src\KiryanaPOS.Desktop\KiryanaPOS.Desktop.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

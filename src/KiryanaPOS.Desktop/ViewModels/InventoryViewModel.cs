@@ -7,7 +7,16 @@ using KiryanaPOS.Desktop.Services;
 namespace KiryanaPOS.Desktop.ViewModels;
 
 public sealed record InventoryAdjustmentTypeOption(string Code, string Label);
-public sealed record StockMovementRow(string ProductName, string MovementType, string QuantityText, string BalanceText, string CostText, string DocumentNumber);
+public sealed record StockMovementRow(string ProductName, string MovementType, string QuantityText, string BalanceText, string CostText, string DocumentNumber, string BatchText = "");
+public sealed record BatchOption(Guid? Id, string Label);
+public sealed record BatchRow(
+    Guid Id,
+    Guid ProductId,
+    string ProductName,
+    string BatchNumber,
+    string DatesText,
+    string RemainingText,
+    bool IsExpired);
 public sealed record StockTransferRow(
     Guid Id,
     string DocumentNumber,
@@ -27,7 +36,17 @@ public sealed partial class StockCountDraftRow : ObservableObject
         ProductName = product.Name;
         SystemQuantityText = Formatters.QuantityWithUnit(product.StockQuantityMilli, product.BaseUnitSymbol ?? product.UnitSymbol);
     }
+
+    public StockCountDraftRow(ProductDto product, ProductBatchDto batch)
+    {
+        ProductId = product.Id;
+        ProductBatchId = batch.Id;
+        ProductName = $"{product.Name} · {batch.BatchNumber}";
+        SystemQuantityText = Formatters.QuantityWithUnit(batch.RemainingQuantityMilli, product.BaseUnitSymbol ?? product.UnitSymbol);
+    }
+
     public Guid ProductId { get; }
+    public Guid? ProductBatchId { get; }
     public string ProductName { get; }
     public string SystemQuantityText { get; }
     [ObservableProperty] private string _countedQuantityText = string.Empty;
@@ -43,22 +62,41 @@ public partial class InventoryViewModel : PageViewModel
     public ObservableCollection<StockCountDraftRow> CountLines { get; } = [];
     public ObservableCollection<BranchOptionDto> TransferBranches { get; } = [];
     public ObservableCollection<StockTransferRow> Transfers { get; } = [];
+    public ObservableCollection<BatchOption> AdjustmentBatchOptions { get; } = [];
+    public ObservableCollection<BatchOption> TransferBatchOptions { get; } = [];
+    public ObservableCollection<BatchRow> ProductBatches { get; } = [];
+    public ObservableCollection<BatchRow> ExpiringBatches { get; } = [];
+    public ObservableCollection<BatchRow> ExpiredBatches { get; } = [];
     private Guid _currentBranchId;
 
     [ObservableProperty] private ProductDto? _selectedProduct;
-    partial void OnSelectedProductChanged(ProductDto? value) => _ = ReloadMovementsAsync();
+    partial void OnSelectedProductChanged(ProductDto? value) =>
+        _ = RunAsync(async () =>
+        {
+            await ReloadMovementsAsync();
+            await ReloadProductBatchesAsync();
+        });
     [ObservableProperty] private InventoryAdjustmentTypeOption? _selectedAdjustmentType;
+    [ObservableProperty] private BatchOption? _selectedAdjustmentBatch;
     [ObservableProperty] private string _quantity = string.Empty;
     [ObservableProperty] private string _unitCost = string.Empty;
     [ObservableProperty] private string _reason = string.Empty;
     [ObservableProperty] private string _notes = string.Empty;
+    [ObservableProperty] private string _batchNumber = string.Empty;
+    [ObservableProperty] private string _manufacturingDate = string.Empty;
+    [ObservableProperty] private string _expiryDate = string.Empty;
     [ObservableProperty] private string _countedQuantity = string.Empty;
     [ObservableProperty] private string _countDescription = string.Empty;
     [ObservableProperty] private BranchOptionDto? _selectedDestinationBranch;
     [ObservableProperty] private ProductDto? _selectedTransferProduct;
+    partial void OnSelectedTransferProductChanged(ProductDto? value) => _ = ReloadTransferBatchesAsync();
+    [ObservableProperty] private BatchOption? _selectedTransferBatch;
     [ObservableProperty] private string _transferQuantity = string.Empty;
     [ObservableProperty] private string _transferNotes = string.Empty;
     [ObservableProperty] private bool _hasTransfers;
+    [ObservableProperty] private bool _hasProductBatches;
+    [ObservableProperty] private bool _hasExpiringBatches;
+    [ObservableProperty] private bool _hasExpiredBatches;
     [ObservableProperty] private StockTransferRow? _selectedTransfer;
 
     partial void OnSelectedTransferChanged(StockTransferRow? value)
@@ -87,6 +125,9 @@ public partial class InventoryViewModel : PageViewModel
         SelectedDestinationBranch = TransferBranches.FirstOrDefault(item => item.Id == destinationId)
             ?? TransferBranches.FirstOrDefault();
         await ReloadMovementsAsync();
+        await ReloadProductBatchesAsync();
+        await ReloadTransferBatchesAsync();
+        await ReloadBatchReportAsync();
         await ReloadTransfersAsync();
     });
 
@@ -107,14 +148,37 @@ public partial class InventoryViewModel : PageViewModel
             cost = parsed;
         }
         if (SelectedAdjustmentType.Code == "Increase" && cost is null) { ShowErrorKey("Inventory.CostRequired"); return; }
+        if (!TryParseOptionalDate(ManufacturingDate, out var manufacturingDate)
+            || !TryParseOptionalDate(ExpiryDate, out var expiryDate))
+        {
+            ShowErrorKey("Validation.DateInvalid");
+            return;
+        }
+
+        var batchNumber = string.IsNullOrWhiteSpace(BatchNumber) ? null : BatchNumber.Trim();
+        var selectedBatchId = SelectedAdjustmentBatch?.Id;
+        if (SelectedProduct.IsBatchTracked && SelectedAdjustmentType.Code == "Increase")
+        {
+            if (selectedBatchId is null && batchNumber is null)
+            {
+                ShowErrorKey("Validation.BatchNumberRequired");
+                return;
+            }
+            if (selectedBatchId is null && SelectedProduct.IsExpiryTracked && expiryDate is null)
+            {
+                ShowErrorKey("Validation.ExpiryDateRequired");
+                return;
+            }
+        }
         var productId = SelectedProduct.Id;
         var result = await Api.CreateStockAdjustmentAsync(new CreateStockAdjustmentRequest(SelectedAdjustmentType.Code,
-            Reason, [new StockAdjustmentLineRequest(productId, quantity, cost, Notes)], Notes));
+            Reason, [new StockAdjustmentLineRequest(productId, quantity, cost, Notes, selectedBatchId, batchNumber, manufacturingDate, expiryDate)], Notes));
         ShowStatusKey("Inventory.AdjustmentSaved", result.DocumentNumber);
         Quantity = string.Empty; UnitCost = string.Empty; Reason = string.Empty; Notes = string.Empty;
+        BatchNumber = string.Empty; ManufacturingDate = string.Empty; ExpiryDate = string.Empty;
         await ReloadProductsAsync();
-        SelectedProduct = Products.FirstOrDefault(item => item.Id == productId);
         await ReloadMovementsAsync();
+        await ReloadBatchReportAsync();
         NotifyDataChanged();
     });
 
@@ -132,7 +196,7 @@ public partial class InventoryViewModel : PageViewModel
             {
                 ShowErrorKey("Inventory.CountInvalid"); return;
             }
-            lines.Add(new StockCountLineRequest(line.ProductId, counted));
+            lines.Add(new StockCountLineRequest(line.ProductId, counted, null, line.ProductBatchId));
         }
         if (lines.Count == 0)
         {
@@ -144,6 +208,7 @@ public partial class InventoryViewModel : PageViewModel
         CountedQuantity = string.Empty; CountDescription = string.Empty;
         await ReloadProductsAsync();
         await ReloadMovementsAsync();
+        await ReloadBatchReportAsync();
         NotifyDataChanged();
     });
 
@@ -159,10 +224,11 @@ public partial class InventoryViewModel : PageViewModel
 
         var result = await Api.CreateStockTransferAsync(new CreateStockTransferRequest(
             SelectedDestinationBranch.Id,
-            [new StockTransferLineRequest(SelectedTransferProduct.Id, quantity)],
+            [new StockTransferLineRequest(SelectedTransferProduct.Id, quantity, null, SelectedTransferBatch?.Id)],
             string.IsNullOrWhiteSpace(TransferNotes) ? null : TransferNotes.Trim()));
         TransferQuantity = string.Empty;
         TransferNotes = string.Empty;
+        SelectedTransferBatch = TransferBatchOptions.FirstOrDefault();
         await ReloadTransfersAsync();
         ShowStatusKey("Inventory.TransferCreated", result.DocumentNumber);
         NotifyDataChanged();
@@ -179,6 +245,7 @@ public partial class InventoryViewModel : PageViewModel
         var result = await Api.DispatchStockTransferAsync(selected.Id);
         await ReloadProductsAsync();
         await ReloadMovementsAsync();
+        await ReloadBatchReportAsync();
         await ReloadTransfersAsync();
         ShowStatusKey("Inventory.TransferDispatched", result.DocumentNumber);
         NotifyDataChanged();
@@ -195,6 +262,7 @@ public partial class InventoryViewModel : PageViewModel
         var result = await Api.ReceiveStockTransferAsync(selected.Id);
         await ReloadProductsAsync();
         await ReloadMovementsAsync();
+        await ReloadBatchReportAsync();
         await ReloadTransfersAsync();
         ShowStatusKey("Inventory.TransferReceived", result.DocumentNumber);
         NotifyDataChanged();
@@ -208,11 +276,98 @@ public partial class InventoryViewModel : PageViewModel
         Products.Clear();
         foreach (var product in products.Where(item => item.IsStockTracked && item.IsActive)) Products.Add(product);
         CountLines.Clear();
-        foreach (var product in Products) CountLines.Add(new StockCountDraftRow(product));
+        foreach (var product in Products)
+        {
+            if (!product.IsBatchTracked)
+            {
+                CountLines.Add(new StockCountDraftRow(product));
+                continue;
+            }
+
+            var productBatches = await Api.GetBatchesAsync(product.Id, includeEmpty: true);
+            foreach (var batch in productBatches.Where(item => item.IsActive || item.RemainingQuantityMilli > 0))
+            {
+                CountLines.Add(new StockCountDraftRow(product, batch));
+            }
+        }
+
         SelectedProduct = Products.FirstOrDefault(item => item.Id == productId);
         SelectedTransferProduct = Products.FirstOrDefault(item => item.Id == transferProductId)
             ?? Products.FirstOrDefault();
     }
+
+    private async Task ReloadProductBatchesAsync()
+    {
+        var selectedBatchId = SelectedAdjustmentBatch?.Id;
+        ProductBatches.Clear();
+        AdjustmentBatchOptions.Clear();
+        AdjustmentBatchOptions.Add(new BatchOption(null, Loc.Get("Inventory.BatchAuto")));
+        SelectedAdjustmentBatch = AdjustmentBatchOptions[0];
+        HasProductBatches = false;
+        if (SelectedProduct is not { IsBatchTracked: true } selected)
+        {
+            return;
+        }
+
+        var batches = await Api.GetBatchesAsync(selected.Id, includeEmpty: true);
+        foreach (var batch in batches.OrderBy(item => item.ExpiryDate is null).ThenBy(item => item.ExpiryDate).ThenBy(item => item.BatchNumber))
+        {
+            ProductBatches.Add(ToBatchRow(batch));
+            AdjustmentBatchOptions.Add(new BatchOption(batch.Id, BatchLabel(batch)));
+        }
+
+        SelectedAdjustmentBatch = AdjustmentBatchOptions.FirstOrDefault(item => item.Id == selectedBatchId)
+            ?? AdjustmentBatchOptions.FirstOrDefault();
+        HasProductBatches = ProductBatches.Count > 0;
+    }
+
+    private async Task ReloadTransferBatchesAsync()
+    {
+        var selectedBatchId = SelectedTransferBatch?.Id;
+        TransferBatchOptions.Clear();
+        TransferBatchOptions.Add(new BatchOption(null, Loc.Get("Inventory.BatchAuto")));
+        if (SelectedTransferProduct is not { IsBatchTracked: true } selected)
+        {
+            SelectedTransferBatch = TransferBatchOptions[0];
+            return;
+        }
+
+        var batches = await Api.GetBatchesAsync(selected.Id, includeEmpty: false);
+        foreach (var batch in batches.OrderBy(item => item.ExpiryDate is null).ThenBy(item => item.ExpiryDate).ThenBy(item => item.BatchNumber))
+        {
+            TransferBatchOptions.Add(new BatchOption(batch.Id, BatchLabel(batch)));
+        }
+
+        SelectedTransferBatch = TransferBatchOptions.FirstOrDefault(item => item.Id == selectedBatchId)
+            ?? TransferBatchOptions.FirstOrDefault();
+    }
+
+    private async Task ReloadBatchReportAsync()
+    {
+        var report = await Api.GetBatchReportAsync(30);
+        ExpiringBatches.Clear();
+        ExpiredBatches.Clear();
+        foreach (var batch in report.ExpiringBatches) ExpiringBatches.Add(ToBatchRow(batch));
+        foreach (var batch in report.ExpiredBatches) ExpiredBatches.Add(ToBatchRow(batch));
+        HasExpiringBatches = ExpiringBatches.Count > 0;
+        HasExpiredBatches = ExpiredBatches.Count > 0;
+    }
+
+    private static BatchRow ToBatchRow(ProductBatchDto batch)
+    {
+        var dates = $"{Loc.Get("Inventory.ManufacturingShort")} {batch.ManufacturingDate?.ToString("yyyy-MM-dd") ?? "-"} · {Loc.Get("Inventory.ExpiryShort")} {batch.ExpiryDate?.ToString("yyyy-MM-dd") ?? "-"}";
+        return new BatchRow(
+            batch.Id,
+            batch.ProductId,
+            batch.ProductName,
+            batch.BatchNumber,
+            dates,
+            Formatters.QuantityWithUnit(batch.RemainingQuantityMilli, string.Empty),
+            batch.IsExpired);
+    }
+
+    private static string BatchLabel(ProductBatchDto batch) =>
+        $"{batch.BatchNumber} · {Formatters.QuantityWithUnit(batch.RemainingQuantityMilli, string.Empty)} · {batch.ExpiryDate?.ToString("yyyy-MM-dd") ?? Loc.Get("Inventory.NoExpiry")}";
 
     private async Task ReloadTransfersAsync()
     {
@@ -222,7 +377,8 @@ public partial class InventoryViewModel : PageViewModel
         foreach (var item in transfers)
         {
             var itemText = string.Join(", ", item.Items.Select(line =>
-                $"{Formatters.QuantityWithUnit(line.QuantityMilli, line.UnitName)} {line.ProductName}"));
+                $"{Formatters.QuantityWithUnit(line.QuantityMilli, line.UnitName)} {line.ProductName}"
+                + (string.IsNullOrWhiteSpace(line.BatchNumber) ? string.Empty : $" [{line.BatchNumber}]")));
             Transfers.Add(new StockTransferRow(
                 item.Id,
                 item.DocumentNumber,
@@ -252,8 +408,28 @@ public partial class InventoryViewModel : PageViewModel
             Movements.Add(new StockMovementRow(row.ProductName,
                 MovementTypeLabel(row.MovementType), delta,
                 Formatters.QuantityWithUnit(row.BalanceAfterMilli, unitSymbol), Formatters.Money(row.TotalCostPaisa),
-                row.SourceDocumentNumber ?? string.Empty));
+                row.SourceDocumentNumber ?? string.Empty,
+                string.IsNullOrWhiteSpace(row.BatchNumber) ? string.Empty : $"{Loc.Get("Inventory.Batch")}: {row.BatchNumber}"));
         }
+    }
+
+    private static bool TryParseOptionalDate(string value, out DateOnly? date)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            date = null;
+            return true;
+        }
+
+        if (DateOnly.TryParseExact(value.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var parsed))
+        {
+            date = parsed;
+            return true;
+        }
+
+        date = null;
+        return false;
     }
 
     private static string AdjustmentTypeLabel(string code) => code switch

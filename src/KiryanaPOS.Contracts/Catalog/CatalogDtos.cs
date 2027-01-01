@@ -34,7 +34,9 @@ public sealed record ProductDto(
     string? BrandName = null,
     string? Barcode = null,
     string? BaseUnitName = null,
-    string? BaseUnitSymbol = null);
+    string? BaseUnitSymbol = null,
+    bool IsBatchTracked = false,
+    bool IsExpiryTracked = false);
 
 public sealed record SaveProductRequest(
     Guid? Id,
@@ -49,6 +51,11 @@ public sealed record SaveProductRequest(
     long OpeningQuantityMilli = 0,
     long OpeningUnitCostPaisa = 0,
     Guid? BrandId = null,
-    string? Barcode = null);
+    string? Barcode = null,
+    bool IsBatchTracked = false,
+    bool IsExpiryTracked = false,
+    string? OpeningBatchNumber = null,
+    DateOnly? OpeningManufacturingDate = null,
+    DateOnly? OpeningExpiryDate = null);
 
 public sealed record SaveProductResultDto(Guid Id, string Sku, string Name, bool Created);

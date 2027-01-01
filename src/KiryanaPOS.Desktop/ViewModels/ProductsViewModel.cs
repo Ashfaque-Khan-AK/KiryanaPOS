@@ -153,6 +153,21 @@ public partial class ProductsViewModel : PageViewModel
     [ObservableProperty]
     private bool _editorIsActive = true;
 
+    [ObservableProperty]
+    private bool _editorIsBatchTracked;
+
+    [ObservableProperty]
+    private bool _editorIsExpiryTracked;
+
+    [ObservableProperty]
+    private string _editorOpeningBatchNumber = string.Empty;
+
+    [ObservableProperty]
+    private string _editorOpeningManufacturingDate = string.Empty;
+
+    [ObservableProperty]
+    private string _editorOpeningExpiryDate = string.Empty;
+
     public override Task LoadAsync() => RunAsync(async () =>
     {
         await ReloadMasterDataAsync();
@@ -184,6 +199,11 @@ public partial class ProductsViewModel : PageViewModel
         EditorReorderLevel = "0";
         EditorOpeningQuantity = string.Empty;
         EditorOpeningCost = string.Empty;
+        EditorOpeningBatchNumber = string.Empty;
+        EditorOpeningManufacturingDate = string.Empty;
+        EditorOpeningExpiryDate = string.Empty;
+        EditorIsBatchTracked = false;
+        EditorIsExpiryTracked = false;
         EditorBarcode = string.Empty;
         SelectedPackagingUnit = SelectedUnit;
         EditorConversionNumerator = "1";
@@ -328,6 +348,11 @@ public partial class ProductsViewModel : PageViewModel
         EditorReorderLevel = Formatters.InputQuantity(product.ReorderLevelMilli);
         EditorOpeningQuantity = string.Empty;
         EditorOpeningCost = string.Empty;
+        EditorOpeningBatchNumber = string.Empty;
+        EditorOpeningManufacturingDate = string.Empty;
+        EditorOpeningExpiryDate = string.Empty;
+        EditorIsBatchTracked = product.IsBatchTracked;
+        EditorIsExpiryTracked = product.IsExpiryTracked;
         EditorIsActive = product.IsActive;
         _ = LoadProductUnitsAsync(product);
         IsEditorOpen = true;
@@ -481,6 +506,39 @@ public partial class ProductsViewModel : PageViewModel
             }
         }
 
+        if (EditorIsExpiryTracked && !EditorIsBatchTracked)
+        {
+            errorKey = "Validation.ExpiryRequiresBatch";
+            return false;
+        }
+
+        if (!TryParseOptionalDate(EditorOpeningManufacturingDate, out var manufacturingDate))
+        {
+            errorKey = "Validation.DateInvalid";
+            return false;
+        }
+
+        if (!TryParseOptionalDate(EditorOpeningExpiryDate, out var expiryDate))
+        {
+            errorKey = "Validation.DateInvalid";
+            return false;
+        }
+
+        if (IsNewProduct && openingQuantity > 0)
+        {
+            if (EditorIsBatchTracked && string.IsNullOrWhiteSpace(EditorOpeningBatchNumber))
+            {
+                errorKey = "Validation.BatchNumberRequired";
+                return false;
+            }
+
+            if (EditorIsExpiryTracked && expiryDate is null)
+            {
+                errorKey = "Validation.ExpiryDateRequired";
+                return false;
+            }
+        }
+
         request = new SaveProductRequest(
             IsNewProduct ? null : _editingId,
             EditorSku.Trim(),
@@ -494,7 +552,30 @@ public partial class ProductsViewModel : PageViewModel
             openingQuantity,
             openingCost,
             SelectedBrand?.Id,
-            string.IsNullOrWhiteSpace(EditorBarcode) ? null : EditorBarcode.Trim());
+            string.IsNullOrWhiteSpace(EditorBarcode) ? null : EditorBarcode.Trim(),
+            EditorIsBatchTracked,
+            EditorIsExpiryTracked,
+            string.IsNullOrWhiteSpace(EditorOpeningBatchNumber) ? null : EditorOpeningBatchNumber.Trim(),
+            manufacturingDate,
+            expiryDate);
         return true;
+    }
+
+    private static bool TryParseOptionalDate(string value, out DateOnly? date)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            date = null;
+            return true;
+        }
+
+        if (DateOnly.TryParseExact(value.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+        {
+            date = parsed;
+            return true;
+        }
+
+        date = null;
+        return false;
     }
 }

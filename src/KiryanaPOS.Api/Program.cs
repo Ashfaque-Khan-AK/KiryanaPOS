@@ -26,6 +26,7 @@ builder.Host.UseSerilog((context, services, loggerConfiguration) =>
 });
 
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.ContentRootPath);
+builder.Services.AddHostedService<BackupSchedulerService>();
 builder.Services.AddProblemDetails();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
@@ -37,6 +38,20 @@ builder.Services.AddSwaggerGen(options =>
         Description = "Offline-first Kiryana POS and accounting API. The host process is the only component that accesses SQLite."
     });
 });
+
+var configuredUrls = builder.Configuration["Urls"];
+if (!string.IsNullOrWhiteSpace(configuredUrls))
+{
+    var urls = configuredUrls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    foreach (var url in urls)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !uri.IsLoopback)
+        {
+            throw new InvalidOperationException(
+                $"KiryanaPOS API is loopback-only in this release. Configured URL '{url}' is not a loopback address.");
+        }
+    }
+}
 
 var app = builder.Build();
 
@@ -80,6 +95,17 @@ app.Use(async (context, next) =>
 });
 
 app.UseStatusCodePages();
+app.Use(async (context, next) =>
+{
+    if (context.Connection.RemoteIpAddress is { } remoteIp && !System.Net.IPAddress.IsLoopback(remoteIp))
+    {
+        await ProblemWriter.WriteAsync(context, StatusCodes.Status403Forbidden, "loopback_only",
+            "This release accepts API requests from the local computer only.");
+        return;
+    }
+
+    await next();
+});
 app.UseRouting();
 app.UseSessionAuthorization();
 app.UseIdempotency();

@@ -78,6 +78,38 @@ public sealed record PartyBalanceDto(
     string? Phone,
     long BalancePaisa);
 
+public sealed record StockReportRowDto(
+    Guid ProductId,
+    string Sku,
+    string Name,
+    string UnitName,
+    long QuantityMilli,
+    long AverageCostMicroPaisa,
+    long InventoryValuePaisa,
+    long ReorderLevelMilli,
+    bool IsLowStock);
+
+public sealed record StockReportDto(
+    IReadOnlyList<StockReportRowDto> Items,
+    long TotalValuePaisa);
+
+public sealed record SlowMovingStockDto(
+    Guid ProductId,
+    string Sku,
+    string Name,
+    string UnitName,
+    long QuantityMilli,
+    long InventoryValuePaisa,
+    long ReorderLevelMilli,
+    DateTimeOffset? LastSoldAtUtc,
+    int? DaysSinceLastSale);
+
+public sealed record SlowMovingStockReportDto(
+    int Days,
+    int ItemCount,
+    long TotalValuePaisa,
+    IReadOnlyList<SlowMovingStockDto> Items);
+
 public sealed record ReportOverviewDto(
     string FromDate,
     string ToDate,

@@ -4,9 +4,11 @@ using KiryanaPOS.Application.Common;
 using KiryanaPOS.Contracts.Cash;
 using KiryanaPOS.Contracts.Catalog;
 using KiryanaPOS.Contracts.Parties;
+using KiryanaPOS.Contracts.Printing;
 using KiryanaPOS.Contracts.Purchasing;
 using KiryanaPOS.Contracts.Sales;
 using KiryanaPOS.Contracts.Setup;
+using KiryanaPOS.Contracts.System;
 using KiryanaPOS.Domain.Catalog;
 using KiryanaPOS.Domain.Core;
 using KiryanaPOS.Domain.Common;
@@ -65,7 +67,9 @@ public static class PosApiEndpoints
         MapPurchases(api);
         MapCash(api);
         MapReports(api);
+        MapPrinting(api);
         MapBackups(api);
+        MapSystemManagement(api);
 
         return endpoints;
     }
@@ -316,6 +320,18 @@ public static class PosApiEndpoints
             .WithName("GetStockMovements")
             .RequirePermission("inventory.view");
 
+        api.MapGet("/inventory/batches", async (Guid? productId, bool? includeEmpty, IInventoryService service, CancellationToken ct) =>
+                Results.Ok(await service.GetBatchesAsync(productId, includeEmpty ?? true, ct)))
+            .WithTags("Inventory")
+            .WithName("GetProductBatches")
+            .RequirePermission("inventory.view");
+
+        api.MapGet("/inventory/batches/report", async (int? withinDays, IInventoryService service, CancellationToken ct) =>
+                Results.Ok(await service.GetBatchReportAsync(withinDays ?? 30, ct)))
+            .WithTags("Inventory")
+            .WithName("GetBatchExpiryReport")
+            .RequirePermission("inventory.view");
+
         api.MapPost("/inventory/adjustments", async (CreateStockAdjustmentRequest request, IInventoryService service, CancellationToken ct) =>
                 Results.Created("/api/inventory/movements", await service.CreateAdjustmentAsync(request, ct)))
             .WithTags("Inventory")
@@ -514,6 +530,45 @@ public static class PosApiEndpoints
             .RequirePermission("expenses.reverse");
     }
 
+    private static void MapSystemManagement(IEndpointRouteBuilder api)
+    {
+        api.MapGet("/devices", async (ISystemManagementService service, CancellationToken ct) =>
+                Results.Ok(await service.GetDevicesAsync(ct)))
+            .WithTags("System")
+            .WithName("GetDevices")
+            .RequirePermission("settings.manage");
+
+        api.MapPost("/devices", async (RegisterDeviceRequest request, ISystemManagementService service, CancellationToken ct) =>
+                Results.Created("/api/devices", await service.RegisterDeviceAsync(request, ct)))
+            .WithTags("System")
+            .WithName("RegisterDevice")
+            .RequirePermission("settings.manage");
+
+        api.MapPost("/devices/{id:guid}/revoke", async (Guid id, ISystemManagementService service, CancellationToken ct) =>
+                Results.Ok(await service.RevokeDeviceAsync(id, ct)))
+            .WithTags("System")
+            .WithName("RevokeDevice")
+            .RequirePermission("settings.manage");
+
+        api.MapGet("/notifications", async (int? limit, bool? unreadOnly, ISystemManagementService service, CancellationToken ct) =>
+                Results.Ok(await service.GetNotificationsAsync(limit ?? 100, unreadOnly ?? false, ct)))
+            .WithTags("System")
+            .WithName("GetNotifications")
+            .RequirePermission("auth.session");
+
+        api.MapPost("/notifications", async (CreateNotificationRequest request, ISystemManagementService service, CancellationToken ct) =>
+                Results.Created("/api/notifications", await service.CreateNotificationAsync(request, ct)))
+            .WithTags("System")
+            .WithName("CreateNotification")
+            .RequirePermission("settings.manage");
+
+        api.MapPost("/notifications/{id:guid}/read", async (Guid id, ISystemManagementService service, CancellationToken ct) =>
+                Results.Ok(await service.MarkNotificationReadAsync(id, ct)))
+            .WithTags("System")
+            .WithName("MarkNotificationRead")
+            .RequirePermission("auth.session");
+    }
+
     private static void MapReports(IEndpointRouteBuilder api)
     {
         api.MapGet("/reports/dashboard", async (IReportService service, HttpContext http, KiryanaDbContext db, CancellationToken ct) =>
@@ -542,6 +597,78 @@ public static class PosApiEndpoints
             .WithTags("Reports")
             .WithName("GetReportOverview")
             .RequirePermission("reports.profit");
+
+        api.MapGet("/reports/stock", async (IReportService service, HttpContext http, KiryanaDbContext db, CancellationToken ct) =>
+            {
+                await SecurityApi.RequireCurrentUserPermissionAsync(http, db, "reports.profit", ct);
+                await SecurityApi.RequireCurrentUserPermissionAsync(http, db, "inventory.cost.view", ct);
+                return Results.Ok(await service.GetStockReportAsync(ct));
+            })
+            .WithTags("Reports")
+            .WithName("GetStockReport")
+            .RequirePermission("reports.profit");
+
+        api.MapGet("/reports/slow-moving", async (int? days, IReportService service, HttpContext http, KiryanaDbContext db, CancellationToken ct) =>
+            {
+                await SecurityApi.RequireCurrentUserPermissionAsync(http, db, "reports.profit", ct);
+                await SecurityApi.RequireCurrentUserPermissionAsync(http, db, "inventory.cost.view", ct);
+                return Results.Ok(await service.GetSlowMovingStockReportAsync(days ?? 90, ct));
+            })
+            .WithTags("Reports")
+            .WithName("GetSlowMovingStockReport")
+            .RequirePermission("reports.profit");
+
+        api.MapGet("/reports/expiry", async (int? withinDays, IInventoryService service, HttpContext http, KiryanaDbContext db, CancellationToken ct) =>
+            {
+                await SecurityApi.RequireCurrentUserPermissionAsync(http, db, "reports.profit", ct);
+                await SecurityApi.RequireCurrentUserPermissionAsync(http, db, "inventory.view", ct);
+                return Results.Ok(await service.GetBatchReportAsync(withinDays ?? 30, ct));
+            })
+            .WithTags("Reports")
+            .WithName("GetExpiryReport")
+            .RequirePermission("reports.profit");
+    }
+
+    private static void MapPrinting(IEndpointRouteBuilder api)
+    {
+        api.MapGet("/print/templates", async (IPrintService service, CancellationToken ct) =>
+                Results.Ok(await service.GetTemplatesAsync(ct)))
+            .WithTags("Printing")
+            .WithName("GetReceiptTemplates")
+            .RequirePermission("settings.manage");
+
+        api.MapPost("/print/templates", async (SaveReceiptTemplateRequest request, IPrintService service, CancellationToken ct) =>
+                Results.Ok(await service.SaveTemplateAsync(request, ct)))
+            .WithTags("Printing")
+            .WithName("SaveReceiptTemplate")
+            .RequirePermission("settings.manage");
+
+        api.MapDelete("/print/templates/{id:guid}", async (Guid id, IPrintService service, CancellationToken ct) =>
+            {
+                await service.DeleteTemplateAsync(id, ct);
+                return Results.NoContent();
+            })
+            .WithTags("Printing")
+            .WithName("DeleteReceiptTemplate")
+            .RequirePermission("settings.manage");
+
+        api.MapPost("/print/jobs", async (CreatePrintJobRequest request, IPrintService service, CancellationToken ct) =>
+                Results.Created("", await service.CreatePrintJobAsync(request, ct)))
+            .WithTags("Printing")
+            .WithName("CreatePrintJob")
+            .RequirePermission("auth.session");
+
+        api.MapGet("/print/jobs", async (Guid? documentId, string? status, int? limit, IPrintService service, CancellationToken ct) =>
+                Results.Ok(await service.GetPrintJobsAsync(documentId, status, limit ?? 100, ct)))
+            .WithTags("Printing")
+            .WithName("GetPrintJobs")
+            .RequirePermission("auth.session");
+
+        api.MapPost("/print/jobs/{id:guid}/status", async (Guid id, UpdatePrintJobStatusRequest request, IPrintService service, CancellationToken ct) =>
+                Results.Ok(await service.UpdatePrintJobStatusAsync(id, request, ct)))
+            .WithTags("Printing")
+            .WithName("UpdatePrintJobStatus")
+            .RequirePermission("auth.session");
     }
 
     private static void MapBackups(IEndpointRouteBuilder api)
@@ -552,10 +679,25 @@ public static class PosApiEndpoints
             .WithName("GetBackups")
             .RequirePermission("backup.manage");
 
+        api.MapGet("/backups/policy", async (IBackupService service, CancellationToken ct) =>
+                Results.Ok(await service.GetBackupPolicyAsync(ct)))
+            .WithTags("Backup")
+            .WithName("GetBackupPolicy")
+            .RequirePermission("backup.manage");
+
         api.MapPost("/backups", async (IBackupService service, CancellationToken ct) =>
                 Results.Created("", await service.CreateBackupAsync(ct)))
             .WithTags("Backup")
             .WithName("CreateBackup")
+            .RequirePermission("backup.manage");
+
+        api.MapPost("/backups/scheduled/run", async (IBackupService service, CancellationToken ct) =>
+            {
+                var created = await service.CreateScheduledBackupIfDueAsync(ct);
+                return created is null ? Results.NoContent() : Results.Created("", created);
+            })
+            .WithTags("Backup")
+            .WithName("RunScheduledBackupIfDue")
             .RequirePermission("backup.manage");
 
         api.MapPost("/backups/{id:guid}/restore", async (Guid id, IBackupService service, CancellationToken ct) =>

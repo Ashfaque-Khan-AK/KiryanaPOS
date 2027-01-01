@@ -98,6 +98,20 @@
                     <loc:LocalizedText Key="Purchases.AddLine" />
                   </Button>
                 </Grid>
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                  <StackPanel Grid.Column="0" Spacing="4">
+                    <loc:LocalizedText Key="Purchases.BatchNumber" Classes="label" />
+                    <TextBox Text="{Binding LineBatchNumber, Mode=TwoWay}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="4">
+                    <loc:LocalizedText Key="Purchases.ManufacturingDate" Classes="label" />
+                    <TextBox Text="{Binding LineManufacturingDate, Mode=TwoWay}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="2" Spacing="4">
+                    <loc:LocalizedText Key="Purchases.ExpiryDate" Classes="label" />
+                    <TextBox Text="{Binding LineExpiryDate, Mode=TwoWay}" />
+                  </StackPanel>
+                </Grid>
 
                 <ItemsControl ItemsSource="{Binding DraftLines}">
                   <ItemsControl.ItemTemplate>
@@ -355,6 +369,10 @@
                   <StackPanel Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Purchases.ReturnRefundAmount" Classes="label"/><TextBox Text="{Binding PurchaseReturnRefundAmount, Mode=TwoWay}"/></StackPanel>
                   <StackPanel Grid.Column="2" Spacing="3"><loc:LocalizedText Key="Purchases.ReturnRefundReference" Classes="label"/><TextBox Text="{Binding PurchaseReturnRefundReference, Mode=TwoWay}"/></StackPanel>
                 </Grid>
+                <StackPanel Spacing="3">
+                  <loc:LocalizedText Key="Purchases.NegotiatedCredit" Classes="label" />
+                  <TextBox Text="{Binding PurchaseReturnNegotiatedCredit, Mode=TwoWay}" />
+                </StackPanel>
                 <Button Classes="secondary" Command="{Binding SubmitPurchaseReturnCommand}" HorizontalAlignment="Right">
                   <loc:LocalizedText Key="Purchases.PostReturn" />
                 </Button>

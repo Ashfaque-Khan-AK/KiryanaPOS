@@ -9,7 +9,8 @@ public sealed record PurchaseLineRequest(
     long UnitCostPaisa,
     long LineDiscountPaisa,
     string? BatchNumber = null,
-    DateOnly? ExpiryDate = null);
+    DateOnly? ExpiryDate = null,
+    DateOnly? ManufacturingDate = null);
 
 public sealed record CreatePurchaseRequest(
     Guid SupplierId,
@@ -70,7 +71,7 @@ public sealed record PurchaseDetailDto(
 public sealed record PurchaseReturnLineRequest(Guid PurchaseItemId, long QuantityMilli);
 public sealed record CreatePurchaseReturnRequest(Guid PurchaseId, IReadOnlyList<PurchaseReturnLineRequest> Items,
     string? Reason, string? Notes, Guid? RefundMethodId = null, long? RefundAmountPaisa = null,
-    string? RefundReferenceNumber = null);
+    string? RefundReferenceNumber = null, long? NegotiatedCreditPaisa = null);
 public sealed record PurchaseReturnResultDto(Guid Id, string DocumentNumber, string OriginalPurchaseNumber,
     long GrandTotalPaisa, long CreditPaisa, long InventoryValueRemovedPaisa, long PurchasePriceVariancePaisa,
     string SupplierName, DateTimeOffset ReturnDateUtc, long RefundReceivedPaisa = 0);

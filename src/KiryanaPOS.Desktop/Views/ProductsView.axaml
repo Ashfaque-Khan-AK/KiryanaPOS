@@ -144,6 +144,15 @@
                 </StackPanel>
               </Grid>
 
+              <StackPanel Orientation="Horizontal" Spacing="14">
+                <CheckBox IsChecked="{Binding EditorIsBatchTracked, Mode=TwoWay}">
+                  <loc:LocalizedText Key="Products.BatchTracked" />
+                </CheckBox>
+                <CheckBox IsChecked="{Binding EditorIsExpiryTracked, Mode=TwoWay}">
+                  <loc:LocalizedText Key="Products.ExpiryTracked" />
+                </CheckBox>
+              </StackPanel>
+
               <Border Classes="soft" IsVisible="{Binding !IsNewProduct}">
                 <StackPanel Spacing="8">
                   <loc:LocalizedText Key="Products.PackagingUnits" Classes="sectionTitle" />
@@ -184,6 +193,20 @@
                   <StackPanel Grid.Column="1" Spacing="4">
                     <loc:LocalizedText Key="Products.OpeningCost" Classes="label" />
                     <TextBox Text="{Binding EditorOpeningCost, Mode=TwoWay}" />
+                  </StackPanel>
+                </Grid>
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="10">
+                  <StackPanel Grid.Column="0" Spacing="4">
+                    <loc:LocalizedText Key="Products.OpeningBatch" Classes="label" />
+                    <TextBox Text="{Binding EditorOpeningBatchNumber, Mode=TwoWay}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="4">
+                    <loc:LocalizedText Key="Products.ManufacturingDate" Classes="label" />
+                    <TextBox Text="{Binding EditorOpeningManufacturingDate, Mode=TwoWay}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="2" Spacing="4">
+                    <loc:LocalizedText Key="Products.ExpiryDate" Classes="label" />
+                    <TextBox Text="{Binding EditorOpeningExpiryDate, Mode=TwoWay}" />
                   </StackPanel>
                 </Grid>
               </StackPanel>

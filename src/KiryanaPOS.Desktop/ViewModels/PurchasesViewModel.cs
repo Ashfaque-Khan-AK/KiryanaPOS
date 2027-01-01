@@ -6,6 +6,7 @@ using KiryanaPOS.Contracts.Common;
 using KiryanaPOS.Contracts.Parties;
 using KiryanaPOS.Contracts.Purchasing;
 using KiryanaPOS.Contracts.Sales;
+using KiryanaPOS.Desktop.Localization;
 using KiryanaPOS.Desktop.Services;
 
 namespace KiryanaPOS.Desktop.ViewModels;
@@ -80,6 +81,9 @@ public sealed partial class PurchaseLineDraft : ObservableObject
         long unitCostPaisa,
         long lineDiscountPaisa,
         int taxRateBasisPoints,
+        string? batchNumber,
+        DateOnly? manufacturingDate,
+        DateOnly? expiryDate,
         Action<PurchaseLineDraft> remove)
     {
         ProductId = productId;
@@ -89,12 +93,17 @@ public sealed partial class PurchaseLineDraft : ObservableObject
         QuantityMilli = quantityMilli;
         UnitCostPaisa = unitCostPaisa;
         LineDiscountPaisa = lineDiscountPaisa;
+        BatchNumber = batchNumber;
+        ManufacturingDate = manufacturingDate;
+        ExpiryDate = expiryDate;
         _remove = remove;
         GrossPaisa = Formatters.QuantityTimesPrice(quantityMilli, unitCostPaisa);
         var net = GrossPaisa - lineDiscountPaisa;
         TaxRateBasisPoints = taxRateBasisPoints;
         TaxPaisa = (long)(((Int128)net * taxRateBasisPoints + 5000) / 10000);
-        DetailsText = $"{Formatters.QuantityWithUnit(quantityMilli, unitName)} x {Formatters.Money(unitCostPaisa)} - {Formatters.Money(lineDiscountPaisa)}";
+        DetailsText = $"{Formatters.QuantityWithUnit(quantityMilli, unitName)} x {Formatters.Money(unitCostPaisa)} - {Formatters.Money(lineDiscountPaisa)}"
+            + (batchNumber is null ? string.Empty : $" · {LocalizationManager.Instance.Get("Purchases.Batch")}: {batchNumber}")
+            + (expiryDate is null ? string.Empty : $" · {LocalizationManager.Instance.Get("Purchases.Expiry")}: {expiryDate:yyyy-MM-dd}");
         LineTotalText = Formatters.Money(net + TaxPaisa);
     }
 
@@ -111,6 +120,12 @@ public sealed partial class PurchaseLineDraft : ObservableObject
     public long UnitCostPaisa { get; }
 
     public long LineDiscountPaisa { get; }
+
+    public string? BatchNumber { get; }
+
+    public DateOnly? ManufacturingDate { get; }
+
+    public DateOnly? ExpiryDate { get; }
 
     public int TaxRateBasisPoints { get; }
 
@@ -237,6 +252,15 @@ public partial class PurchasesViewModel : PageViewModel
     private string _lineDiscountText = "0";
 
     [ObservableProperty]
+    private string _lineBatchNumber = string.Empty;
+
+    [ObservableProperty]
+    private string _lineManufacturingDate = string.Empty;
+
+    [ObservableProperty]
+    private string _lineExpiryDate = string.Empty;
+
+    [ObservableProperty]
     private string _invoiceDiscountText = "0";
 
     partial void OnInvoiceDiscountTextChanged(string value) => RecalculatePreview();
@@ -281,6 +305,8 @@ public partial class PurchasesViewModel : PageViewModel
     [ObservableProperty] private string _purchaseReturnRefundAmount = string.Empty;
 
     [ObservableProperty] private string _purchaseReturnRefundReference = string.Empty;
+
+    [ObservableProperty] private string _purchaseReturnNegotiatedCredit = string.Empty;
 
     [ObservableProperty] private bool _hasPurchaseReturns;
 
@@ -404,18 +430,32 @@ public partial class PurchasesViewModel : PageViewModel
             return;
         }
 
+        long? negotiatedCredit = null;
+        if (!string.IsNullOrWhiteSpace(PurchaseReturnNegotiatedCredit))
+        {
+            if (!Formatters.TryParseMoney(PurchaseReturnNegotiatedCredit, out var parsedCredit) || parsedCredit <= 0)
+            {
+                ShowErrorKey("Validation.AmountInvalid");
+                return;
+            }
+
+            negotiatedCredit = parsedCredit;
+        }
+
         var purchaseId = _detail.Id;
         var result = await Api.CreatePurchaseReturnAsync(purchaseId, new CreatePurchaseReturnRequest(purchaseId, selected,
             string.IsNullOrWhiteSpace(PurchaseReturnReason) ? "Supplier goods return" : PurchaseReturnReason.Trim(),
             string.IsNullOrWhiteSpace(PurchaseReturnNotes) ? null : PurchaseReturnNotes.Trim(),
             refundMethodId,
             refundAmount,
-            refundReference));
+            refundReference,
+            negotiatedCredit));
         LastPurchaseReturn = $"{result.DocumentNumber} · {Formatters.Money(result.GrandTotalPaisa)}";
         PurchaseReturnReason = string.Empty;
         PurchaseReturnNotes = string.Empty;
         PurchaseReturnRefundAmount = string.Empty;
         PurchaseReturnRefundReference = string.Empty;
+        PurchaseReturnNegotiatedCredit = string.Empty;
         _purchases = await Api.GetPurchasesAsync();
         ProjectPurchases();
         SelectPurchaseRow(purchaseId);
@@ -503,6 +543,29 @@ public partial class PurchasesViewModel : PageViewModel
             return;
         }
 
+        if (!TryParseOptionalDate(LineManufacturingDate, out var manufacturingDate)
+            || !TryParseOptionalDate(LineExpiryDate, out var expiryDate))
+        {
+            ShowErrorKey("Validation.DateInvalid");
+            return;
+        }
+
+        var batchNumber = string.IsNullOrWhiteSpace(LineBatchNumber) ? null : LineBatchNumber.Trim();
+        if (SelectedLineProduct.IsBatchTracked)
+        {
+            if (batchNumber is null)
+            {
+                ShowErrorKey("Validation.BatchNumberRequired");
+                return;
+            }
+
+            if (SelectedLineProduct.IsExpiryTracked && expiryDate is null)
+            {
+                ShowErrorKey("Validation.ExpiryDateRequired");
+                return;
+            }
+        }
+
         DraftLines.Add(new PurchaseLineDraft(
             SelectedLineProduct.Id,
             SelectedLineUnit.Id,
@@ -512,10 +575,16 @@ public partial class PurchasesViewModel : PageViewModel
             unitCost,
             discount,
             SelectedLineProduct.TaxRateBasisPoints,
+            batchNumber,
+            manufacturingDate,
+            expiryDate,
             RemoveDraftLine));
         ClearMessages();
         LineQuantityText = "1";
         LineDiscountText = "0";
+        LineBatchNumber = string.Empty;
+        LineManufacturingDate = string.Empty;
+        LineExpiryDate = string.Empty;
         RecalculatePreview();
     }
 
@@ -568,7 +637,15 @@ public partial class PurchasesViewModel : PageViewModel
 
         var supplierId = SelectedSupplier.Id;
         var lines = DraftLines
-            .Select(item => new PurchaseLineRequest(item.ProductId, item.ProductUnitId, item.QuantityMilli, item.UnitCostPaisa, item.LineDiscountPaisa))
+            .Select(item => new PurchaseLineRequest(
+                item.ProductId,
+                item.ProductUnitId,
+                item.QuantityMilli,
+                item.UnitCostPaisa,
+                item.LineDiscountPaisa,
+                item.BatchNumber,
+                item.ExpiryDate,
+                item.ManufacturingDate))
             .ToList();
         var payments = paidAmount > 0
             ? new List<TenderRequest>
@@ -819,6 +896,9 @@ public partial class PurchasesViewModel : PageViewModel
         LineQuantityText = "1";
         LineUnitCostText = string.Empty;
         LineDiscountText = "0";
+        LineBatchNumber = string.Empty;
+        LineManufacturingDate = string.Empty;
+        LineExpiryDate = string.Empty;
         InvoiceDiscountText = "0";
         PaidAmountText = "0";
         PaymentReference = string.Empty;
@@ -854,5 +934,24 @@ public partial class PurchasesViewModel : PageViewModel
         PreviewDiscounts = Formatters.Money(totalDiscount);
         PreviewTotal = Formatters.Money(total);
         HasDraftLines = DraftLines.Count > 0;
+    }
+
+    private static bool TryParseOptionalDate(string value, out DateOnly? date)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            date = null;
+            return true;
+        }
+
+        if (DateOnly.TryParseExact(value.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var parsed))
+        {
+            date = parsed;
+            return true;
+        }
+
+        date = null;
+        return false;
     }
 }

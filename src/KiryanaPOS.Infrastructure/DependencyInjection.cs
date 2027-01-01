@@ -36,6 +36,8 @@ public static class DependencyInjection
         services.AddScoped<ICashService, CashService>();
         services.AddScoped<IReportService, ReportService>();
         services.AddScoped<IBackupService, BackupService>();
+        services.AddScoped<IPrintService, PrintService>();
+        services.AddScoped<ISystemManagementService, SystemManagementService>();
 
         return services;
     }

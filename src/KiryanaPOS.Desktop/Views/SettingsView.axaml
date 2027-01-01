@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:KiryanaPOS.Desktop.ViewModels"
              xmlns:contracts="using:KiryanaPOS.Contracts.Setup"
+             xmlns:printing="using:KiryanaPOS.Contracts.Printing"
              xmlns:loc="using:KiryanaPOS.Desktop.Localization"
              x:Class="KiryanaPOS.Desktop.Views.SettingsView"
              x:DataType="vm:SettingsViewModel">
@@ -52,6 +53,8 @@
       <Border Classes="card">
         <StackPanel Spacing="8">
           <loc:LocalizedText Key="Settings.Backups" Classes="sectionTitle" />
+          <TextBlock Text="{Binding BackupPolicySummary}" Classes="muted" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding BackupEncryptionText}" Classes="muted" TextWrapping="Wrap" />
           <TextBlock Text="{Binding BackupStatus}" Classes="muted" TextWrapping="Wrap" />
           <StackPanel Orientation="Horizontal" Spacing="8">
             <Button Classes="primary" Command="{Binding CreateBackupCommand}"><loc:LocalizedText Key="Settings.CreateBackup" /></Button>
@@ -73,6 +76,125 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+        </StackPanel>
+      </Border>
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <loc:LocalizedText Key="Settings.ReceiptTemplates" Classes="sectionTitle" />
+          <TextBlock Text="{Binding TemplateEditorTitle}" FontWeight="SemiBold" />
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="12" RowDefinitions="Auto,Auto,Auto">
+            <StackPanel Spacing="3"><loc:LocalizedText Key="Common.Code" Classes="label"/><TextBox Text="{Binding TemplateCode, Mode=TwoWay}"/></StackPanel>
+            <StackPanel Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Common.Name" Classes="label"/><TextBox Text="{Binding TemplateName, Mode=TwoWay}"/></StackPanel>
+            <StackPanel Grid.Row="1" Spacing="3"><loc:LocalizedText Key="Settings.TemplateDocumentType" Classes="label"/><ComboBox ItemsSource="{Binding DocumentTypes}" SelectedItem="{Binding TemplateDocumentType, Mode=TwoWay}" HorizontalAlignment="Stretch"/></StackPanel>
+            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Settings.Language" Classes="label"/><ComboBox ItemsSource="{Binding Languages}" SelectedItem="{Binding TemplateLanguageCode, Mode=TwoWay}" HorizontalAlignment="Stretch"/></StackPanel>
+            <StackPanel Grid.Row="2" Spacing="3"><loc:LocalizedText Key="Settings.PaperWidth" Classes="label"/><ComboBox ItemsSource="{Binding PaperWidths}" SelectedItem="{Binding TemplatePaperWidth, Mode=TwoWay}" HorizontalAlignment="Stretch"/></StackPanel>
+            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="14" VerticalAlignment="Bottom">
+              <CheckBox IsChecked="{Binding TemplateIsDefault, Mode=TwoWay}"><loc:LocalizedText Key="Settings.DefaultTemplate"/></CheckBox>
+              <CheckBox IsChecked="{Binding TemplateIsActive, Mode=TwoWay}"><loc:LocalizedText Key="Settings.ActiveTemplate"/></CheckBox>
+            </StackPanel>
+          </Grid>
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+            <StackPanel Spacing="3"><loc:LocalizedText Key="Settings.TemplateHeader" Classes="label"/><TextBox Text="{Binding TemplateHeader, Mode=TwoWay}"/></StackPanel>
+            <StackPanel Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Settings.TemplateFooter" Classes="label"/><TextBox Text="{Binding TemplateFooter, Mode=TwoWay}"/></StackPanel>
+          </Grid>
+          <StackPanel Spacing="3"><loc:LocalizedText Key="Settings.TemplateBody" Classes="label"/><TextBox Text="{Binding TemplateBody, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="100"/></StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="secondary" Command="{Binding NewTemplateCommand}"><loc:LocalizedText Key="Common.New"/></Button>
+            <Button Classes="primary" Command="{Binding SaveTemplateCommand}"><loc:LocalizedText Key="Settings.SaveTemplate"/></Button>
+            <Button Classes="secondary" Command="{Binding DeleteTemplateCommand}" IsEnabled="{Binding EditingTemplateId}"><loc:LocalizedText Key="Settings.DeleteTemplate"/></Button>
+          </StackPanel>
+          <ComboBox ItemsSource="{Binding Templates}" SelectedItem="{Binding SelectedTemplate, Mode=TwoWay}" HorizontalAlignment="Stretch">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="printing:ReceiptTemplateDto">
+                <TextBlock Text="{Binding Name}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+      </Border>
+      <Border Classes="card">
+        <StackPanel Spacing="8">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <loc:LocalizedText Key="Settings.PrintJobs" Classes="sectionTitle" />
+            <Button Classes="secondary" Command="{Binding RefreshPrintJobsCommand}"><loc:LocalizedText Key="Common.Refresh"/></Button>
+          </StackPanel>
+          <ItemsControl ItemsSource="{Binding PrintJobs}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:PrintJobRow">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10" Margin="2,2">
+                  <TextBlock Text="{Binding DocumentType}" FontWeight="SemiBold" />
+                  <TextBlock Grid.Column="1" Text="{Binding DocumentNumber}" />
+                  <TextBlock Grid.Column="2" Text="{Binding CopiesText}" Classes="muted" />
+                  <TextBlock Grid.Column="3" Text="{Binding StatusText}" Classes="muted" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <loc:LocalizedText Key="Settings.Devices" Classes="sectionTitle" />
+            <Button Classes="secondary" Command="{Binding RefreshDevicesCommand}"><loc:LocalizedText Key="Common.Refresh"/></Button>
+          </StackPanel>
+          <Grid ColumnDefinitions="*,*,*,Auto" ColumnSpacing="12" RowDefinitions="Auto,Auto">
+            <StackPanel Spacing="3"><loc:LocalizedText Key="Settings.DeviceCode" Classes="label"/><TextBox Text="{Binding NewDeviceCode, Mode=TwoWay}"/></StackPanel>
+            <StackPanel Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Settings.DeviceName" Classes="label"/><TextBox Text="{Binding NewDeviceName, Mode=TwoWay}"/></StackPanel>
+            <StackPanel Grid.Column="2" Spacing="3"><loc:LocalizedText Key="Settings.DeviceType" Classes="label"/><ComboBox ItemsSource="{Binding DeviceTypes}" SelectedItem="{Binding NewDeviceType, Mode=TwoWay}" HorizontalAlignment="Stretch"/></StackPanel>
+            <CheckBox Grid.Column="3" IsChecked="{Binding NewDeviceTrusted, Mode=TwoWay}" VerticalAlignment="Bottom"><loc:LocalizedText Key="Settings.DeviceTrusted"/></CheckBox>
+          </Grid>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="primary" Command="{Binding RegisterDeviceCommand}"><loc:LocalizedText Key="Settings.RegisterDevice"/></Button>
+            <Button Classes="secondary" Command="{Binding RevokeDeviceCommand}"><loc:LocalizedText Key="Settings.RevokeDevice"/></Button>
+          </StackPanel>
+          <ListBox ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice, Mode=TwoWay}" MaxHeight="170">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:DeviceRow">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding DeviceCode}" Classes="muted" FontSize="11.5" />
+                  </StackPanel>
+                  <TextBlock Grid.Column="1" Text="{Binding TypeText}" Classes="muted" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="2" Text="{Binding StatusText}" Classes="muted" VerticalAlignment="Center" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </StackPanel>
+      </Border>
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <loc:LocalizedText Key="Settings.Notifications" Classes="sectionTitle" />
+            <Button Classes="secondary" Command="{Binding RefreshNotificationsCommand}"><loc:LocalizedText Key="Common.Refresh"/></Button>
+          </StackPanel>
+          <TextBlock Text="{Binding NotificationStatus}" Classes="muted" TextWrapping="Wrap" />
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+            <StackPanel Spacing="3"><loc:LocalizedText Key="Settings.NotificationSubject" Classes="label"/><TextBox Text="{Binding NotificationSubject, Mode=TwoWay}"/></StackPanel>
+            <StackPanel Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Settings.NotificationBody" Classes="label"/><TextBox Text="{Binding NotificationBody, Mode=TwoWay}"/></StackPanel>
+          </Grid>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="primary" Command="{Binding CreateNotificationCommand}"><loc:LocalizedText Key="Settings.CreateNotification"/></Button>
+            <Button Classes="secondary" Command="{Binding MarkNotificationReadCommand}"><loc:LocalizedText Key="Settings.MarkNotificationRead"/></Button>
+          </StackPanel>
+          <ListBox ItemsSource="{Binding Notifications}" SelectedItem="{Binding SelectedNotification, Mode=TwoWay}" MaxHeight="190">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:NotificationListRow">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding Body}" TextWrapping="Wrap" FontSize="11.5" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="2" HorizontalAlignment="Right">
+                    <TextBlock Text="{Binding StatusText}" Classes="muted" FontSize="11.5" />
+                    <TextBlock Text="{Binding TimeText}" Classes="muted" FontSize="11.5" />
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
         </StackPanel>
       </Border>
     </StackPanel>
