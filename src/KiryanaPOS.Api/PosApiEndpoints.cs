@@ -1,8 +1,11 @@
 using System.Globalization;
+using System.Text.Json;
 using KiryanaPOS.Application.Abstractions;
 using KiryanaPOS.Application.Common;
 using KiryanaPOS.Contracts.Cash;
 using KiryanaPOS.Contracts.Catalog;
+using KiryanaPOS.Contracts.Common;
+using KiryanaPOS.Contracts.Finance;
 using KiryanaPOS.Contracts.Parties;
 using KiryanaPOS.Contracts.Printing;
 using KiryanaPOS.Contracts.Purchasing;
@@ -67,6 +70,7 @@ public static class PosApiEndpoints
         MapPurchases(api);
         MapCash(api);
         MapReports(api);
+        MapFinance(api);
         MapPrinting(api);
         MapBackups(api);
         MapSystemManagement(api);
@@ -89,6 +93,30 @@ public static class PosApiEndpoints
         api.MapPost("/categories", async (SaveCatalogLabelRequest request, KiryanaDbContext db, HttpContext http, CancellationToken ct) =>
             await SaveCatalogLabelAsync(request, db, http, ct, category: true))
             .WithTags("Catalog").RequirePermission("catalog.manage");
+
+        api.MapGet("/categories/{id:guid}/translations", async (Guid id, ICatalogService service, CancellationToken ct) =>
+                Results.Ok(await service.GetCategoryTranslationsAsync(id, ct)))
+            .WithTags("Catalog")
+            .WithName("GetCategoryTranslations")
+            .RequirePermission("catalog.view");
+
+        api.MapPost("/categories/{id:guid}/translations", async (Guid id, SaveEntityTranslationRequest request, ICatalogService service, CancellationToken ct) =>
+                Results.Ok(await service.SaveCategoryTranslationAsync(id, request, ct)))
+            .WithTags("Catalog")
+            .WithName("SaveCategoryTranslation")
+            .RequirePermission("catalog.manage");
+
+        api.MapGet("/payment-methods/{id:guid}/translations", async (Guid id, ICatalogService service, CancellationToken ct) =>
+                Results.Ok(await service.GetPaymentMethodTranslationsAsync(id, ct)))
+            .WithTags("Catalog")
+            .WithName("GetPaymentMethodTranslations")
+            .RequirePermission("catalog.view");
+
+        api.MapPost("/payment-methods/{id:guid}/translations", async (Guid id, SaveEntityTranslationRequest request, ICatalogService service, CancellationToken ct) =>
+                Results.Ok(await service.SavePaymentMethodTranslationAsync(id, request, ct)))
+            .WithTags("Catalog")
+            .WithName("SavePaymentMethodTranslation")
+            .RequirePermission("catalog.manage");
 
         api.MapGet("/brands", async (KiryanaDbContext db, HttpContext http, CancellationToken ct) =>
             {
@@ -224,10 +252,12 @@ public static class PosApiEndpoints
                 : null;
             if (request.Id is not null && entity is null) return Results.NotFound();
             var isNewCategory = entity is null;
+            var categoryBefore = entity is null ? null : JsonSerializer.Serialize(new { entity.Code, entity.Name, entity.Description, entity.IsActive });
             entity ??= new Category { StoreId = user.StoreId, CreatedAtUtc = DateTimeOffset.UtcNow, CreatedByUserId = user.Id, RowVersion = 1 };
             entity.Code = code; entity.Name = name; entity.Description = request.Description?.Trim(); entity.IsActive = request.IsActive; entity.UpdatedAtUtc = DateTimeOffset.UtcNow; entity.UpdatedByUserId = user.Id;
             if (isNewCategory) db.Categories.Add(entity);
-            AddAdminAudit(db, user, http, isNewCategory ? "catalog.category_created" : "catalog.category_updated", entity.Id, code);
+            var categoryAfter = JsonSerializer.Serialize(new { entity.Code, entity.Name, entity.Description, entity.IsActive });
+            AddAdminAudit(db, user, http, isNewCategory ? "catalog.category_created" : "catalog.category_updated", entity.Id, code, categoryBefore, categoryAfter);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new CatalogLabelDto(entity.Id, entity.Code, entity.Name, entity.Description, entity.IsActive));
         }
@@ -239,10 +269,12 @@ public static class PosApiEndpoints
             : null;
         if (request.Id is not null && brand is null) return Results.NotFound();
         var isNewBrand = brand is null;
+        var brandBefore = brand is null ? null : JsonSerializer.Serialize(new { brand.Code, brand.Name, brand.Description, brand.IsActive });
         brand ??= new Brand { StoreId = user.StoreId, CreatedAtUtc = DateTimeOffset.UtcNow, CreatedByUserId = user.Id, RowVersion = 1 };
         brand.Code = code; brand.Name = name; brand.Description = request.Description?.Trim(); brand.IsActive = request.IsActive; brand.UpdatedAtUtc = DateTimeOffset.UtcNow; brand.UpdatedByUserId = user.Id;
         if (isNewBrand) db.Brands.Add(brand);
-        AddAdminAudit(db, user, http, isNewBrand ? "catalog.brand_created" : "catalog.brand_updated", brand.Id, code);
+        var brandAfter = JsonSerializer.Serialize(new { brand.Code, brand.Name, brand.Description, brand.IsActive });
+        AddAdminAudit(db, user, http, isNewBrand ? "catalog.brand_created" : "catalog.brand_updated", brand.Id, code, brandBefore, brandAfter);
         await db.SaveChangesAsync(ct);
         return Results.Ok(new CatalogLabelDto(brand.Id, brand.Code, brand.Name, brand.Description, brand.IsActive));
     }
@@ -269,6 +301,7 @@ public static class PosApiEndpoints
                     || request.ReceiptHeader?.Length > 4000 || request.ReceiptFooter?.Length > 4000)
                     return Results.ValidationProblem(new Dictionary<string, string[]> { ["storeName"] = ["Store name is required and language must be en, ur or sd."] });
                 var store = await db.Stores.FirstAsync(item => item.Id == user.StoreId, ct);
+                var storeBefore = JsonSerializer.Serialize(new { store.Name, store.AddressLine1, store.AddressLine2, store.City, store.Province, store.Phone, store.Email, store.DefaultLanguageCode });
                 store.Name = name; store.AddressLine1 = request.AddressLine1?.Trim(); store.AddressLine2 = request.AddressLine2?.Trim(); store.City = request.City?.Trim(); store.Province = request.Province?.Trim(); store.Phone = request.Phone?.Trim(); store.Email = request.Email?.Trim(); store.DefaultLanguageCode = request.DefaultLanguageCode;
                 store.UpdatedAtUtc = DateTimeOffset.UtcNow; store.UpdatedByUserId = user.Id;
                 foreach (var (key, value) in new[] { ("receipt.header", request.ReceiptHeader?.Trim() ?? string.Empty), ("receipt.footer", request.ReceiptFooter?.Trim() ?? string.Empty) })
@@ -277,29 +310,43 @@ public static class PosApiEndpoints
                     if (setting is null) db.AppSettings.Add(new AppSetting { StoreId = user.StoreId, SettingKey = key, SettingValue = value, ValueType = "String", CreatedAtUtc = DateTimeOffset.UtcNow, CreatedByUserId = user.Id, RowVersion = 1 });
                     else { setting.SettingValue = value; setting.UpdatedAtUtc = DateTimeOffset.UtcNow; setting.UpdatedByUserId = user.Id; }
                 }
-                AddAdminAudit(db, user, http, "settings.store_updated", store.Id, "Store profile and receipt settings updated.");
+                var storeAfter = JsonSerializer.Serialize(new { store.Name, store.AddressLine1, store.AddressLine2, store.City, store.Province, store.Phone, store.Email, store.DefaultLanguageCode });
+                AddAdminAudit(db, user, http, "settings.store_updated", store.Id, "Store profile and receipt settings updated.", storeBefore, storeAfter);
                 await db.SaveChangesAsync(ct);
                 return Results.NoContent();
             }).WithTags("Settings").RequirePermission("settings.manage");
     }
 
-    private static void AddAdminAudit(KiryanaDbContext db, User user, HttpContext http, string action, Guid entityId, string details)
+    private static void AddAdminAudit(
+        KiryanaDbContext db,
+        User user,
+        HttpContext http,
+        string action,
+        Guid entityId,
+        string details,
+        string? beforeJson = null,
+        string? afterJson = null)
     {
+        var correlationId = db.CurrentCorrelationId
+            ?? (Guid.TryParse(http.TraceIdentifier, out var parsedCorrelation) ? parsedCorrelation : null);
         db.AuditLogs.Add(new AuditLog
         {
             StoreId = user.StoreId,
             BranchId = user.HomeBranchId,
             UserId = user.Id,
+            DeviceRegistrationId = db.CurrentDeviceRegistrationId,
             OccurredAtUtc = DateTimeOffset.UtcNow,
             Action = action,
             EntityType = "StoreAdministration",
             EntityId = entityId.ToString("D"),
-            CorrelationId = http.TraceIdentifier.Length >= 32 ? Guid.TryParse(http.TraceIdentifier, out var correlationId) ? correlationId : null : null,
+            CorrelationId = correlationId,
             HttpMethod = http.Request.Method,
             Path = http.Request.Path,
             IpAddress = http.Connection.RemoteIpAddress?.ToString(),
             Outcome = "Success",
-            Details = details
+            Details = details,
+            BeforeJson = beforeJson,
+            AfterJson = afterJson
         });
     }
 
@@ -705,6 +752,93 @@ public static class PosApiEndpoints
             .WithTags("Reports")
             .WithName("GetExpiryReport")
             .RequirePermission("reports.profit");
+
+        api.MapGet("/reports/customers/{customerId:guid}/statement", async (Guid customerId, string? from, string? to,
+                IReportService service, HttpContext http, KiryanaDbContext db, CancellationToken ct) =>
+            {
+                await SecurityApi.RequireCurrentUserPermissionAsync(http, db, "reports.parties", ct);
+                var (fromDate, toDate) = ParseReportRange(from, to);
+                return Results.Ok(await service.GetCustomerStatementAsync(customerId, fromDate, toDate, ct));
+            })
+            .WithTags("Reports")
+            .WithName("GetCustomerStatement")
+            .RequirePermission("reports.parties");
+
+        api.MapGet("/reports/suppliers/{supplierId:guid}/statement", async (Guid supplierId, string? from, string? to,
+                IReportService service, HttpContext http, KiryanaDbContext db, CancellationToken ct) =>
+            {
+                await SecurityApi.RequireCurrentUserPermissionAsync(http, db, "reports.parties", ct);
+                var (fromDate, toDate) = ParseReportRange(from, to);
+                return Results.Ok(await service.GetSupplierStatementAsync(supplierId, fromDate, toDate, ct));
+            })
+            .WithTags("Reports")
+            .WithName("GetSupplierStatement")
+            .RequirePermission("reports.parties");
+
+        api.MapGet("/reports/end-of-day", async (string? date, IReportService service, HttpContext http, KiryanaDbContext db, CancellationToken ct) =>
+            {
+                await SecurityApi.RequireCurrentUserPermissionAsync(http, db, "reports.parties", ct);
+                await SecurityApi.RequireCurrentUserPermissionAsync(http, db, "inventory.cost.view", ct);
+                if (!DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var businessDate))
+                {
+                    throw AppException.Validation("date_invalid", "Use a business date in yyyy-MM-dd format.");
+                }
+
+                return Results.Ok(await service.GetEndOfDayReportAsync(businessDate, ct));
+            })
+            .WithTags("Reports")
+            .WithName("GetEndOfDayReport")
+            .RequirePermission("reports.profit");
+    }
+
+    private static (DateOnly From, DateOnly To) ParseReportRange(string? from, string? to)
+    {
+        if (!DateOnly.TryParseExact(from, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var fromDate)
+            || !DateOnly.TryParseExact(to, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var toDate))
+        {
+            throw AppException.Validation("date_invalid", "Use dates in yyyy-MM-dd format.");
+        }
+
+        return (fromDate, toDate);
+    }
+
+    private static void MapFinance(IEndpointRouteBuilder api)
+    {
+        api.MapGet("/finance/accounts", async (IFinanceAdminService service, CancellationToken ct) =>
+                Results.Ok(await service.GetAccountsAsync(ct)))
+            .WithTags("Finance")
+            .WithName("GetAccounts")
+            .RequirePermission("finance.manage");
+
+        api.MapPost("/finance/accounts", async (SaveAccountRequest request, IFinanceAdminService service, CancellationToken ct) =>
+                Results.Ok(await service.SaveAccountAsync(request, ct)))
+            .WithTags("Finance")
+            .WithName("SaveAccount")
+            .RequirePermission("finance.manage");
+
+        api.MapGet("/finance/fiscal-periods", async (IFinanceAdminService service, CancellationToken ct) =>
+                Results.Ok(await service.GetFiscalPeriodsAsync(ct)))
+            .WithTags("Finance")
+            .WithName("GetFiscalPeriods")
+            .RequirePermission("finance.manage");
+
+        api.MapPost("/finance/fiscal-periods", async (SaveFiscalPeriodRequest request, IFinanceAdminService service, CancellationToken ct) =>
+                Results.Ok(await service.SaveFiscalPeriodAsync(request, ct)))
+            .WithTags("Finance")
+            .WithName("SaveFiscalPeriod")
+            .RequirePermission("finance.manage");
+
+        api.MapPost("/finance/fiscal-periods/{id:guid}/close", async (Guid id, IFinanceAdminService service, CancellationToken ct) =>
+                Results.Ok(await service.CloseFiscalPeriodAsync(id, ct)))
+            .WithTags("Finance")
+            .WithName("CloseFiscalPeriod")
+            .RequirePermission("finance.manage");
+
+        api.MapPost("/finance/fiscal-periods/{id:guid}/reopen", async (Guid id, IFinanceAdminService service, CancellationToken ct) =>
+                Results.Ok(await service.ReopenFiscalPeriodAsync(id, ct)))
+            .WithTags("Finance")
+            .WithName("ReopenFiscalPeriod")
+            .RequirePermission("finance.manage");
     }
 
     private static void MapPrinting(IEndpointRouteBuilder api)

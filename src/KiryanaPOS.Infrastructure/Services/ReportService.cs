@@ -513,6 +513,319 @@ public sealed class ReportService : IReportService
         return new SlowMovingStockReportDto(boundedDays, rows.Count, totalValue, rows);
     }
 
+    public async Task<PartyStatementDto> GetCustomerStatementAsync(
+        Guid customerId,
+        DateOnly fromDate,
+        DateOnly toDate,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateStatementRange(fromDate, toDate);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var customer = await _db.Customers.FirstOrDefaultAsync(
+            item => item.Id == customerId && item.StoreId == context.Store.Id && !item.IsDeleted,
+            cancellationToken) ?? throw AppException.NotFound("Customer was not found.");
+        var startUtc = BusinessTime.StartOfDayUtc(fromDate, context.Store.TimeZoneId);
+        var endUtc = BusinessTime.EndOfDayExclusiveUtc(toDate, context.Store.TimeZoneId);
+        var openingRows = await _db.CustomerLedgerEntries
+            .Where(item => item.StoreId == context.Store.Id
+                           && item.CustomerId == customerId
+                           && item.EntryDateUtc < startUtc)
+            .Select(item => new { item.DebitPaisa, item.CreditPaisa })
+            .ToListAsync(cancellationToken);
+        long opening = 0;
+        foreach (var row in openingRows)
+        {
+            opening = checked(opening + row.DebitPaisa - row.CreditPaisa);
+        }
+
+        var rows = await _db.CustomerLedgerEntries
+            .Where(item => item.StoreId == context.Store.Id
+                           && item.CustomerId == customerId
+                           && item.EntryDateUtc >= startUtc
+                           && item.EntryDateUtc < endUtc)
+            .OrderBy(item => item.EntryDateUtc)
+            .ThenBy(item => item.Id)
+            .ToListAsync(cancellationToken);
+        var running = opening;
+        var lines = new List<PartyStatementLineDto>(rows.Count);
+        foreach (var item in rows)
+        {
+            running = checked(running + item.DebitPaisa - item.CreditPaisa);
+            lines.Add(new PartyStatementLineDto(
+                item.EntryDateUtc,
+                item.EntryType.ToString(),
+                item.DocumentType?.ToString(),
+                item.DocumentNumber,
+                item.Notes,
+                item.DebitPaisa,
+                item.CreditPaisa,
+                running));
+        }
+
+        var closing = running;
+        return new PartyStatementDto(
+            "Customer",
+            customer.Id,
+            customer.Code,
+            customer.Name,
+            customer.Phone,
+            customer.AddressLine1,
+            fromDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            toDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            opening,
+            closing,
+            lines);
+    }
+
+    public async Task<PartyStatementDto> GetSupplierStatementAsync(
+        Guid supplierId,
+        DateOnly fromDate,
+        DateOnly toDate,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateStatementRange(fromDate, toDate);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var supplier = await _db.Suppliers.FirstOrDefaultAsync(
+            item => item.Id == supplierId && item.StoreId == context.Store.Id && !item.IsDeleted,
+            cancellationToken) ?? throw AppException.NotFound("Supplier was not found.");
+        var startUtc = BusinessTime.StartOfDayUtc(fromDate, context.Store.TimeZoneId);
+        var endUtc = BusinessTime.EndOfDayExclusiveUtc(toDate, context.Store.TimeZoneId);
+        var openingRows = await _db.SupplierLedgerEntries
+            .Where(item => item.StoreId == context.Store.Id
+                           && item.SupplierId == supplierId
+                           && item.EntryDateUtc < startUtc)
+            .Select(item => new { item.DebitPaisa, item.CreditPaisa })
+            .ToListAsync(cancellationToken);
+        long opening = 0;
+        foreach (var row in openingRows)
+        {
+            opening = checked(opening + row.CreditPaisa - row.DebitPaisa);
+        }
+
+        var rows = await _db.SupplierLedgerEntries
+            .Where(item => item.StoreId == context.Store.Id
+                           && item.SupplierId == supplierId
+                           && item.EntryDateUtc >= startUtc
+                           && item.EntryDateUtc < endUtc)
+            .OrderBy(item => item.EntryDateUtc)
+            .ThenBy(item => item.Id)
+            .ToListAsync(cancellationToken);
+        var running = opening;
+        var lines = new List<PartyStatementLineDto>(rows.Count);
+        foreach (var item in rows)
+        {
+            running = checked(running + item.CreditPaisa - item.DebitPaisa);
+            lines.Add(new PartyStatementLineDto(
+                item.EntryDateUtc,
+                item.EntryType.ToString(),
+                item.DocumentType?.ToString(),
+                item.DocumentNumber,
+                item.Notes,
+                item.DebitPaisa,
+                item.CreditPaisa,
+                running));
+        }
+
+        var closing = running;
+        return new PartyStatementDto(
+            "Supplier",
+            supplier.Id,
+            supplier.Code,
+            supplier.Name,
+            supplier.Phone,
+            supplier.AddressLine1,
+            fromDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            toDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            opening,
+            closing,
+            lines);
+    }
+
+    public async Task<EndOfDayReportDto> GetEndOfDayReportAsync(
+        DateOnly businessDate,
+        CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var storeId = context.Store.Id;
+        var branchId = context.Branch.Id;
+        var timeZone = context.Store.TimeZoneId;
+        var dayStart = BusinessTime.StartOfDayUtc(businessDate, timeZone);
+        var dayEnd = BusinessTime.EndOfDayExclusiveUtc(businessDate, timeZone);
+
+        var sales = await _db.Sales
+            .Where(item => item.StoreId == storeId && item.BranchId == branchId
+                           && item.SaleDateUtc >= dayStart && item.SaleDateUtc < dayEnd)
+            .Select(item => new
+            {
+                item.SubtotalPaisa,
+                item.LineDiscountTotalPaisa,
+                item.InvoiceDiscountPaisa,
+                item.GrandTotalPaisa,
+                item.CostOfGoodsSoldPaisa
+            })
+            .ToListAsync(cancellationToken);
+        var returns = await _db.SaleReturns
+            .Where(item => item.StoreId == storeId && item.BranchId == branchId
+                           && item.Status == ReturnStatus.Posted
+                           && item.ReturnDateUtc >= dayStart && item.ReturnDateUtc < dayEnd)
+            .Select(item => new { item.SubtotalPaisa, item.GrandTotalPaisa, item.InventoryCostRestoredPaisa })
+            .ToListAsync(cancellationToken);
+        long salesTotal = checked(sales.Sum(item => item.GrandTotalPaisa));
+        long returnsTotal = checked(returns.Sum(item => item.GrandTotalPaisa));
+        long netRevenue = checked(
+            sales.Sum(item => item.SubtotalPaisa - item.LineDiscountTotalPaisa - item.InvoiceDiscountPaisa)
+            - returns.Sum(item => item.SubtotalPaisa));
+        long cogs = checked(
+            sales.Sum(item => item.CostOfGoodsSoldPaisa)
+            - returns.Sum(item => item.InventoryCostRestoredPaisa));
+        long grossProfit = checked(netRevenue - cogs);
+
+        var expenses = await _db.Expenses
+            .Where(item => item.StoreId == storeId && item.BranchId == branchId
+                           && item.ExpenseDateUtc >= dayStart && item.ExpenseDateUtc < dayEnd)
+            .OrderByDescending(item => item.ExpenseDateUtc)
+            .ThenByDescending(item => item.Id)
+            .ToListAsync(cancellationToken);
+        long expensesTotal = 0;
+        foreach (var expense in expenses)
+        {
+            expensesTotal = checked(expensesTotal + (expense.ReversalOfExpenseId is null ? expense.AmountPaisa : -expense.AmountPaisa));
+        }
+
+        var netProfit = checked(grossProfit - expensesTotal);
+        var expenseCategoryNames = await _db.ExpenseCategories
+            .Where(item => item.StoreId == storeId)
+            .ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
+        var methodRows = await _db.PaymentMethods
+            .Where(item => item.StoreId == storeId)
+            .ToDictionaryAsync(item => item.Id, item => new { item.Name, item.SortOrder }, cancellationToken);
+        var expenseRows = expenses.Select(item => new EndOfDayExpenseDto(
+            item.Id,
+            item.DocumentNumber,
+            expenseCategoryNames.GetValueOrDefault(item.ExpenseCategoryId, string.Empty),
+            methodRows.TryGetValue(item.PaymentMethodId, out var expenseMethod) ? expenseMethod.Name : string.Empty,
+            item.Description,
+            item.AmountPaisa,
+            item.ReversalOfExpenseId is not null)).ToList();
+
+        var payments = await _db.Payments
+            .Where(item => item.StoreId == storeId && item.BranchId == branchId
+                           && item.PaidAtUtc >= dayStart && item.PaidAtUtc < dayEnd)
+            .Select(item => new { item.PaymentMethodId, item.Direction, item.AmountPaisa })
+            .ToListAsync(cancellationToken);
+        var methodSummary = new Dictionary<Guid, (long In, long Out)>();
+        (long In, long Out) GetSummary(Guid methodId)
+        {
+            if (!methodSummary.TryGetValue(methodId, out var value))
+            {
+                value = (0, 0);
+                methodSummary[methodId] = value;
+            }
+
+            return value;
+        }
+
+        foreach (var payment in payments)
+        {
+            var current = GetSummary(payment.PaymentMethodId);
+            methodSummary[payment.PaymentMethodId] = payment.Direction == PaymentDirection.MoneyIn
+                ? (checked(current.In + payment.AmountPaisa), current.Out)
+                : (current.In, checked(current.Out + payment.AmountPaisa));
+        }
+
+        foreach (var expense in expenses)
+        {
+            var current = GetSummary(expense.PaymentMethodId);
+            methodSummary[expense.PaymentMethodId] = expense.ReversalOfExpenseId is not null
+                ? (checked(current.In + expense.AmountPaisa), current.Out)
+                : (current.In, checked(current.Out + expense.AmountPaisa));
+        }
+
+        var paymentMethods = methodSummary
+            .Select(pair => new PaymentMethodSummaryDto(
+                methodRows.TryGetValue(pair.Key, out var method) ? method.Name : string.Empty,
+                pair.Value.In,
+                pair.Value.Out,
+                checked(pair.Value.In - pair.Value.Out)))
+            .OrderByDescending(row => row.MoneyInPaisa + row.MoneyOutPaisa)
+            .ToList();
+
+        var cashSession = await _db.CashSessions
+            .Where(item => item.StoreId == storeId && item.BranchId == branchId
+                           && item.OpenedAtUtc < dayEnd
+                           && (item.ClosedAtUtc == null || item.ClosedAtUtc >= dayStart))
+            .OrderByDescending(item => item.OpenedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
+        var cashTransactions = await _db.CashTransactions
+            .Where(item => item.StoreId == storeId && item.BranchId == branchId
+                           && item.OccurredAtUtc >= dayStart && item.OccurredAtUtc < dayEnd)
+            .Select(item => new { item.Direction, item.AmountPaisa })
+            .ToListAsync(cancellationToken);
+        var cashIn = checked(cashTransactions.Where(item => item.Direction == CashFlowDirection.In).Sum(item => item.AmountPaisa));
+        var cashOut = checked(cashTransactions.Where(item => item.Direction == CashFlowDirection.Out).Sum(item => item.AmountPaisa));
+        long expectedCash = 0;
+        if (cashSession is not null)
+        {
+            var sessionTransactions = await _db.CashTransactions
+                .Where(item => item.CashSessionId == cashSession.Id && item.OccurredAtUtc < dayEnd)
+                .Select(item => new { item.Direction, item.AmountPaisa })
+                .ToListAsync(cancellationToken);
+            expectedCash = checked(
+                sessionTransactions.Where(item => item.Direction == CashFlowDirection.In).Sum(item => item.AmountPaisa)
+                - sessionTransactions.Where(item => item.Direction == CashFlowDirection.Out).Sum(item => item.AmountPaisa));
+        }
+
+        var receivables = await _db.Customers
+            .Where(item => item.StoreId == storeId && !item.IsDeleted && item.BalancePaisa > 0)
+            .SumAsync(item => item.BalancePaisa, cancellationToken);
+        var payables = await _db.Suppliers
+            .Where(item => item.StoreId == storeId && !item.IsDeleted && item.BalancePaisa > 0)
+            .SumAsync(item => item.BalancePaisa, cancellationToken);
+        var (inventoryValue, lowStockItems, lowStockCount) = await GetInventoryPositionAsync(storeId, branchId, cancellationToken);
+
+        return new EndOfDayReportDto(
+            businessDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            context.Store.Name,
+            context.Branch.Name,
+            context.Operator.FullName,
+            DateTimeOffset.UtcNow,
+            cashSession?.Status == CashSessionStatus.Open,
+            cashSession?.DocumentNumber,
+            cashSession?.OpeningFloatPaisa ?? 0,
+            cashIn,
+            cashOut,
+            expectedCash,
+            sales.Count,
+            returns.Count,
+            salesTotal,
+            returnsTotal,
+            netRevenue,
+            cogs,
+            grossProfit,
+            expensesTotal,
+            netProfit,
+            receivables,
+            payables,
+            inventoryValue,
+            lowStockCount,
+            paymentMethods,
+            expenseRows,
+            lowStockItems);
+    }
+
+    private static void ValidateStatementRange(DateOnly fromDate, DateOnly toDate)
+    {
+        if (fromDate > toDate)
+        {
+            throw AppException.Validation("date_range_invalid", "The start date must be on or before the end date.");
+        }
+
+        if (toDate.DayNumber - fromDate.DayNumber > 3660)
+        {
+            throw AppException.Validation("date_range_too_large", "The report date range may not exceed ten years.");
+        }
+    }
+
     private async Task<(long InventoryValue, IReadOnlyList<LowStockDto> LowStockItems, int LowStockCount)> GetInventoryPositionAsync(
         Guid storeId,
         Guid branchId,

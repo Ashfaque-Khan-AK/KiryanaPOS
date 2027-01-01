@@ -6,7 +6,10 @@ using KiryanaPOS.Application.Common;
 using KiryanaPOS.Application.Abstractions;
 using KiryanaPOS.Contracts.Setup;
 using KiryanaPOS.Contracts.Catalog;
+using KiryanaPOS.Contracts.Common;
+using KiryanaPOS.Contracts.Finance;
 using KiryanaPOS.Contracts.Parties;
+using KiryanaPOS.Contracts.Reports;
 using KiryanaPOS.Contracts.Sales;
 using KiryanaPOS.Contracts.System;
 using KiryanaPOS.Domain.Common;
@@ -532,6 +535,100 @@ public sealed class SecurityWorkflowTests
         Assert.Empty(payments!);
         var returns = await server.Client.GetFromJsonAsync<List<KiryanaPOS.Contracts.Purchasing.PurchaseReturnListItemDto>>("api/purchase-returns");
         Assert.Empty(returns!);
+
+        var bootstrap = await server.Client.GetFromJsonAsync<BootstrapDto>("api/bootstrap");
+        var category = bootstrap!.Categories.First();
+        var bank = bootstrap.PaymentMethods.Single(item => item.Code == "BANK");
+
+        var initialTranslationsResponse = await server.Client.GetAsync($"api/categories/{category.Id}/translations");
+        Assert.Equal(HttpStatusCode.OK, initialTranslationsResponse.StatusCode);
+        var initialTranslations = await initialTranslationsResponse.Content.ReadFromJsonAsync<List<EntityTranslationDto>>();
+        Assert.Empty(initialTranslations!);
+
+        var deviceResponse = await server.Client.PostAsJsonAsync("api/devices",
+            new RegisterDeviceRequest("API-COUNTER", "API Counter", "api-counter-fingerprint"));
+        Assert.Equal(HttpStatusCode.Created, deviceResponse.StatusCode);
+        var device = await deviceResponse.Content.ReadFromJsonAsync<DeviceRegistrationDto>();
+        Assert.NotNull(device);
+
+        var correlationId = Guid.NewGuid();
+        using (var translationRequest = new HttpRequestMessage(HttpMethod.Post, $"api/categories/{category.Id}/translations")
+               {
+                   Content = JsonContent.Create(new SaveEntityTranslationRequest("ur", "API گروسری"))
+               })
+        {
+            translationRequest.Headers.Add("X-Correlation-ID", correlationId.ToString("D"));
+            translationRequest.Headers.Add("X-Device-Registration-Id", device!.Id.ToString("D"));
+            var translationResponse = await server.Client.SendAsync(translationRequest);
+            Assert.Equal(HttpStatusCode.OK, translationResponse.StatusCode);
+            var savedTranslation = await translationResponse.Content.ReadFromJsonAsync<EntityTranslationDto>();
+            Assert.Equal("API گروسری", savedTranslation!.Name);
+        }
+
+        await using (var db = seeded.CreateContext())
+        {
+            var audit = await db.AuditLogs
+                .Where(item => item.Action == "category.translation_saved")
+                .OrderByDescending(item => item.OccurredAtUtc)
+                .ThenByDescending(item => item.Id)
+                .FirstAsync();
+            Assert.Equal(correlationId, audit.CorrelationId);
+            Assert.Equal(device!.Id, audit.DeviceRegistrationId);
+            Assert.Equal("POST", audit.HttpMethod);
+            Assert.Contains("/translations", audit.Path);
+        }
+
+        var paymentTranslationResponse = await server.Client.PostAsJsonAsync(
+            $"api/payment-methods/{bank.Id}/translations",
+            new SaveEntityTranslationRequest("ur", "API بینک"));
+        Assert.Equal(HttpStatusCode.OK, paymentTranslationResponse.StatusCode);
+        var savedPaymentTranslation = await paymentTranslationResponse.Content.ReadFromJsonAsync<EntityTranslationDto>();
+        Assert.Equal("API بینک", savedPaymentTranslation!.Name);
+
+        var categoriesAfterTranslation = await server.Client.GetFromJsonAsync<BootstrapDto>("api/bootstrap");
+        Assert.Equal("API گروسری",
+            categoriesAfterTranslation!.Categories.Single(item => item.Id == category.Id).Translations!.Single().Name);
+        Assert.Equal("API بینک",
+            categoriesAfterTranslation.PaymentMethods.Single(item => item.Id == bank.Id).Translations!.Single().Name);
+
+        var accounts = await server.Client.GetFromJsonAsync<List<AccountDto>>("api/finance/accounts");
+        Assert.NotEmpty(accounts!);
+        var fiscalPeriods = await server.Client.GetFromJsonAsync<List<FiscalPeriodDto>>("api/finance/fiscal-periods");
+        Assert.NotEmpty(fiscalPeriods!);
+
+        var eod = await server.Client.GetFromJsonAsync<EndOfDayReportDto>(
+            $"api/reports/end-of-day?date={bootstrap.Store.BusinessDate}");
+        Assert.Equal(bootstrap.Store.BusinessDate, eod!.BusinessDate);
+
+        var customerResponse = await server.Client.PostAsJsonAsync("api/customers",
+            new SavePartyRequest(null, null, "API Statement Customer", null, null, 100_000, true));
+        Assert.Equal(HttpStatusCode.OK, customerResponse.StatusCode);
+        var customer = await customerResponse.Content.ReadFromJsonAsync<CustomerDto>();
+        var customerStatement = await server.Client.GetFromJsonAsync<PartyStatementDto>(
+            $"api/reports/customers/{customer!.Id}/statement?from={bootstrap.Store.BusinessDate}&to={bootstrap.Store.BusinessDate}");
+        Assert.Equal(customer.Id, customerStatement!.PartyId);
+
+        var supplierResponse = await server.Client.PostAsJsonAsync("api/suppliers",
+            new SavePartyRequest(null, null, "API Statement Supplier", null, null, 100_000, true));
+        Assert.Equal(HttpStatusCode.OK, supplierResponse.StatusCode);
+        var supplier = await supplierResponse.Content.ReadFromJsonAsync<SupplierDto>();
+        var supplierStatement = await server.Client.GetFromJsonAsync<PartyStatementDto>(
+            $"api/reports/suppliers/{supplier!.Id}/statement?from={bootstrap.Store.BusinessDate}&to={bootstrap.Store.BusinessDate}");
+        Assert.Equal(supplier.Id, supplierStatement!.PartyId);
+
+        using (var invalidDeviceHeader = new HttpRequestMessage(HttpMethod.Get, "api/notifications"))
+        {
+            invalidDeviceHeader.Headers.Add("X-Device-Registration-Id", "not-a-guid");
+            var response = await server.Client.SendAsync(invalidDeviceHeader);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        using (var staleDeviceHeader = new HttpRequestMessage(HttpMethod.Get, "api/notifications"))
+        {
+            staleDeviceHeader.Headers.Add("X-Device-Registration-Id", Guid.NewGuid().ToString("D"));
+            var response = await server.Client.SendAsync(staleDeviceHeader);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
     }
 
     private static async Task<LoginResultDto> LoginAsync(HttpClient client, string userName, string password)
@@ -568,6 +665,7 @@ public sealed class SecurityWorkflowTests
             builder.Services.AddScoped<IPurchasingService, PurchasingService>();
             builder.Services.AddScoped<ICashService, CashService>();
             builder.Services.AddScoped<IReportService, ReportService>();
+            builder.Services.AddScoped<IFinanceAdminService, FinanceAdminService>();
             builder.Services.AddScoped<IBackupService, BackupService>();
             builder.Services.AddScoped<IPrintService, PrintService>();
             builder.Services.AddScoped<ISystemManagementService, SystemManagementService>();
@@ -589,6 +687,7 @@ public sealed class SecurityWorkflowTests
                 }
             });
             app.UseSessionAuthorization();
+            app.UsePosRequestContext();
             app.UseIdempotency();
             app.MapSecurityApi();
             app.MapPosApi();

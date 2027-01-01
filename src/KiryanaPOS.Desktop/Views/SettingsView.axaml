@@ -2,6 +2,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:KiryanaPOS.Desktop.ViewModels"
              xmlns:contracts="using:KiryanaPOS.Contracts.Setup"
+             xmlns:common="using:KiryanaPOS.Contracts.Common"
+             xmlns:finance="using:KiryanaPOS.Contracts.Finance"
              xmlns:printing="using:KiryanaPOS.Contracts.Printing"
              xmlns:loc="using:KiryanaPOS.Desktop.Localization"
              x:Class="KiryanaPOS.Desktop.Views.SettingsView"
@@ -232,6 +234,106 @@
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:LocalizationResourceRow">
                 <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" FontSize="11.5" />
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </StackPanel>
+      </Border>
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <loc:LocalizedText Key="Settings.LookupTranslations" Classes="sectionTitle" />
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+            <StackPanel Spacing="3">
+              <loc:LocalizedText Key="Settings.TranslationCategory" Classes="muted"/>
+              <ComboBox ItemsSource="{Binding Categories}" SelectedItem="{Binding SelectedCategoryTranslation, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="contracts:CatalogLabelDto"><TextBlock Text="{Binding Name}"/></DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="3">
+              <loc:LocalizedText Key="Settings.TranslationPaymentMethod" Classes="muted"/>
+              <ComboBox ItemsSource="{Binding PaymentMethods}" SelectedItem="{Binding SelectedPaymentMethodTranslation, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="common:PaymentMethodDto"><TextBlock Text="{Binding Name}"/></DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </StackPanel>
+          </Grid>
+          <Grid ColumnDefinitions="*,2*,Auto" ColumnSpacing="12">
+            <StackPanel Spacing="3">
+              <loc:LocalizedText Key="Settings.TranslationLanguage" Classes="muted"/>
+              <ComboBox ItemsSource="{Binding Languages}" SelectedItem="{Binding LookupTranslationLanguage, Mode=TwoWay}" HorizontalAlignment="Stretch"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="3">
+              <loc:LocalizedText Key="Settings.TranslationValue" Classes="muted"/>
+              <TextBox Text="{Binding LookupTranslationName, Mode=TwoWay}"/>
+            </StackPanel>
+            <CheckBox Grid.Column="2" IsChecked="{Binding LookupTranslationIsActive, Mode=TwoWay}" VerticalAlignment="Bottom"><loc:LocalizedText Key="Settings.TranslationActive"/></CheckBox>
+          </Grid>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="primary" Command="{Binding SaveCategoryTranslationCommand}"><loc:LocalizedText Key="Settings.SaveCategoryTranslation"/></Button>
+            <Button Classes="secondary" Command="{Binding SavePaymentMethodTranslationCommand}"><loc:LocalizedText Key="Settings.SavePaymentMethodTranslation"/></Button>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <loc:LocalizedText Key="Settings.FinanceAdmin" Classes="sectionTitle" />
+          <TextBlock Text="{Binding AccountEditorTitle}" FontWeight="SemiBold" />
+          <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12" RowDefinitions="Auto,Auto,Auto">
+            <StackPanel Spacing="3"><loc:LocalizedText Key="Common.Code" Classes="label"/><TextBox Text="{Binding AccountCode, Mode=TwoWay}"/></StackPanel>
+            <StackPanel Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Common.Name" Classes="label"/><TextBox Text="{Binding AccountName, Mode=TwoWay}"/></StackPanel>
+            <StackPanel Grid.Column="2" Spacing="3"><loc:LocalizedText Key="Reports.Type" Classes="label"/><ComboBox ItemsSource="{Binding AccountTypes}" SelectedItem="{Binding AccountType, Mode=TwoWay}" HorizontalAlignment="Stretch"/></StackPanel>
+            <StackPanel Grid.Row="1" Spacing="3"><loc:LocalizedText Key="Settings.NormalBalance" Classes="label"/><ComboBox ItemsSource="{Binding NormalBalances}" SelectedItem="{Binding AccountNormalBalance, Mode=TwoWay}" HorizontalAlignment="Stretch"/></StackPanel>
+            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Settings.AccountDescription" Classes="label"/><TextBox Text="{Binding AccountDescription, Mode=TwoWay}"/></StackPanel>
+            <CheckBox Grid.Row="1" Grid.Column="2" IsChecked="{Binding AccountIsActive, Mode=TwoWay}" VerticalAlignment="Bottom"><loc:LocalizedText Key="Settings.AccountActive"/></CheckBox>
+            <StackPanel Grid.Row="2" Grid.ColumnSpan="3" Spacing="3">
+              <loc:LocalizedText Key="Settings.ParentAccount" Classes="label"/>
+              <ComboBox ItemsSource="{Binding AccountParents}" SelectedItem="{Binding SelectedAccountParent, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:AccountParentOption"><TextBlock Text="{Binding Label}"/></DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </StackPanel>
+          </Grid>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="secondary" Command="{Binding NewAccountCommand}"><loc:LocalizedText Key="Common.New"/></Button>
+            <Button Classes="primary" Command="{Binding SaveAccountCommand}"><loc:LocalizedText Key="Settings.SaveAccount"/></Button>
+          </StackPanel>
+          <ListBox ItemsSource="{Binding Accounts}" SelectedItem="{Binding SelectedAccount, Mode=TwoWay}" MaxHeight="180">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="finance:AccountDto">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                  <TextBlock Text="{Binding Code}" FontWeight="SemiBold" />
+                  <TextBlock Grid.Column="1" Text="{Binding Name}" />
+                  <TextBlock Grid.Column="2" Text="{Binding AccountType}" Classes="muted" />
+                  <TextBlock Grid.Column="3" Text="{Binding NormalBalance}" Classes="muted" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <loc:LocalizedText Key="Settings.FiscalPeriods" Classes="sectionTitle" />
+          <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
+            <StackPanel Spacing="3"><loc:LocalizedText Key="Common.Name" Classes="label"/><TextBox Text="{Binding FiscalPeriodName, Mode=TwoWay}"/></StackPanel>
+            <StackPanel Grid.Column="1" Spacing="3"><loc:LocalizedText Key="Settings.StartDate" Classes="label"/><TextBox Text="{Binding FiscalStartDate, Mode=TwoWay}"/></StackPanel>
+            <StackPanel Grid.Column="2" Spacing="3"><loc:LocalizedText Key="Settings.EndDate" Classes="label"/><TextBox Text="{Binding FiscalEndDate, Mode=TwoWay}"/></StackPanel>
+          </Grid>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="secondary" Command="{Binding NewFiscalPeriodCommand}"><loc:LocalizedText Key="Common.New"/></Button>
+            <Button Classes="primary" Command="{Binding SaveFiscalPeriodCommand}"><loc:LocalizedText Key="Settings.SaveFiscalPeriod"/></Button>
+            <Button Classes="secondary" Command="{Binding CloseFiscalPeriodCommand}"><loc:LocalizedText Key="Settings.CloseFiscalPeriod"/></Button>
+            <Button Classes="secondary" Command="{Binding ReopenFiscalPeriodCommand}"><loc:LocalizedText Key="Settings.ReopenFiscalPeriod"/></Button>
+          </StackPanel>
+          <ListBox ItemsSource="{Binding FiscalPeriods}" SelectedItem="{Binding SelectedFiscalPeriod, Mode=TwoWay}" MaxHeight="160">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="finance:FiscalPeriodDto">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10">
+                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                  <TextBlock Grid.Column="1" Text="{Binding StartDate}" Classes="muted" />
+                  <TextBlock Grid.Column="2" Text="{Binding EndDate}" Classes="muted" />
+                  <TextBlock Grid.Column="3" Text="{Binding Status}" Classes="muted" />
+                </Grid>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>

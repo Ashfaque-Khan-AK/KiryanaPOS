@@ -92,6 +92,12 @@ internal sealed class PosTestHost : IAsyncDisposable
         return await action(new ReportService(context));
     }
 
+    public async Task<TResult> FinanceAsync<TResult>(Func<IFinanceAdminService, Task<TResult>> action)
+    {
+        await using var context = CreateContext();
+        return await action(new FinanceAdminService(context));
+    }
+
     public async Task<TResult> BackupAsync<TResult>(Func<IBackupService, Task<TResult>> action) =>
         await BackupAsync(new Dictionary<string, string?>(), action);
 

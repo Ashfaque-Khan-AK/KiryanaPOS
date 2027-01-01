@@ -2,6 +2,7 @@ using System.Text.Json;
 using KiryanaPOS.Api;
 using KiryanaPOS.Application.Common;
 using KiryanaPOS.Contracts.Health;
+using KiryanaPOS.Domain.Core;
 using KiryanaPOS.Infrastructure;
 using KiryanaPOS.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -108,6 +109,7 @@ app.Use(async (context, next) =>
 });
 app.UseRouting();
 app.UseSessionAuthorization();
+app.UsePosRequestContext();
 app.UseIdempotency();
 
 if (app.Environment.IsDevelopment())

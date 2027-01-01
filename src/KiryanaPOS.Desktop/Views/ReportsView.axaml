@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:KiryanaPOS.Desktop.ViewModels"
+             xmlns:parties="using:KiryanaPOS.Contracts.Parties"
              xmlns:loc="using:KiryanaPOS.Desktop.Localization"
              xmlns:views="using:KiryanaPOS.Desktop.Views"
              x:Class="KiryanaPOS.Desktop.Views.ReportsView"
@@ -411,6 +412,149 @@
             </Border>
           </Grid>
         </StackPanel>
+
+        <Border Classes="card">
+          <StackPanel Spacing="10">
+            <loc:LocalizedText Key="Reports.PartyStatements" Classes="sectionTitle" />
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+              <StackPanel Spacing="3">
+                <loc:LocalizedText Key="Reports.Customer" Classes="label" />
+                <ComboBox ItemsSource="{Binding StatementCustomers}" SelectedItem="{Binding SelectedStatementCustomer, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="parties:CustomerDto"><TextBlock Text="{Binding Name}" /></DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="3">
+                <loc:LocalizedText Key="Reports.Supplier" Classes="label" />
+                <ComboBox ItemsSource="{Binding StatementSuppliers}" SelectedItem="{Binding SelectedStatementSupplier, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="parties:SupplierDto"><TextBlock Text="{Binding Name}" /></DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+            </Grid>
+            <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="12">
+              <StackPanel Spacing="3">
+                <loc:LocalizedText Key="Reports.From" Classes="label" />
+                <TextBox Text="{Binding StatementFromDateText, Mode=TwoWay}" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="3">
+                <loc:LocalizedText Key="Reports.To" Classes="label" />
+                <TextBox Text="{Binding StatementToDateText, Mode=TwoWay}" />
+              </StackPanel>
+              <StackPanel Grid.Column="2" Spacing="6" VerticalAlignment="Bottom" Orientation="Horizontal">
+                <Button Classes="primary" Command="{Binding LoadCustomerStatementCommand}"><loc:LocalizedText Key="Reports.LoadCustomerStatement" /></Button>
+                <Button Classes="secondary" Command="{Binding LoadSupplierStatementCommand}"><loc:LocalizedText Key="Reports.LoadSupplierStatement" /></Button>
+                <Button Classes="secondary" Command="{Binding ExportStatementHtmlCommand}"><loc:LocalizedText Key="Reports.ExportPrintable" /></Button>
+              </StackPanel>
+            </Grid>
+            <StackPanel Spacing="6" IsVisible="{Binding HasStatement}">
+              <TextBlock Text="{Binding StatementTitle}" FontWeight="SemiBold" TextWrapping="Wrap" />
+              <StackPanel Orientation="Horizontal" Spacing="18">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <loc:LocalizedText Key="Reports.OpeningBalance" Classes="muted" />
+                  <TextBlock Text="{Binding StatementOpening}" Classes="muted" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <loc:LocalizedText Key="Reports.ClosingBalance" Classes="muted" />
+                  <TextBlock Text="{Binding StatementClosing}" FontWeight="SemiBold" />
+                </StackPanel>
+              </StackPanel>
+              <Grid ColumnDefinitions="1.1*,1.1*,1.1*,1.5*,0.8*,0.8*,0.9*" ColumnSpacing="8" Margin="4,0">
+                <loc:LocalizedText Grid.Column="0" Key="Common.Date" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="1" Key="Reports.Type" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="2" Key="Reports.Document" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="3" Key="Reports.Description" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="4" Key="Reports.Debit" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="5" Key="Reports.Credit" Classes="colHeader" />
+                <loc:LocalizedText Grid.Column="6" Key="Reports.Balance" Classes="colHeader" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding StatementLines}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:StatementLineRow">
+                    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="4,6">
+                      <Grid ColumnDefinitions="1.1*,1.1*,1.1*,1.5*,0.8*,0.8*,0.9*" ColumnSpacing="8">
+                        <TextBlock Grid.Column="0" Text="{Binding DateText}" FontSize="12" />
+                        <TextBlock Grid.Column="1" Text="{Binding TypeText}" FontSize="12" />
+                        <TextBlock Grid.Column="2" Text="{Binding DocumentText}" FontSize="12" />
+                        <TextBlock Grid.Column="3" Text="{Binding Description}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="4" Text="{Binding DebitText}" FontSize="12" />
+                        <TextBlock Grid.Column="5" Text="{Binding CreditText}" FontSize="12" />
+                        <TextBlock Grid.Column="6" Text="{Binding BalanceText}" FontSize="12" FontWeight="SemiBold" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <Border Classes="card">
+          <StackPanel Spacing="10">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+              <loc:LocalizedText Key="Reports.EndOfDayTitle" Classes="sectionTitle" />
+              <TextBox Grid.Column="1" Text="{Binding EndOfDayDateText, Mode=TwoWay}" Width="140" />
+              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                <Button Classes="primary" Command="{Binding LoadEndOfDayCommand}"><loc:LocalizedText Key="Reports.LoadEndOfDay" /></Button>
+                <Button Classes="secondary" Command="{Binding ExportEndOfDayHtmlCommand}"><loc:LocalizedText Key="Reports.ExportPrintable" /></Button>
+              </StackPanel>
+            </Grid>
+            <StackPanel Spacing="6" IsVisible="{Binding HasEndOfDay}">
+              <TextBlock Text="{Binding EndOfDayTitle}" FontWeight="SemiBold" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding EndOfDaySalesSummary}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding EndOfDayCashSummary}" TextWrapping="Wrap" Classes="muted" />
+              <TextBlock Text="{Binding EndOfDayBalanceSummary}" TextWrapping="Wrap" Classes="muted" />
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+                <StackPanel Spacing="6">
+                  <loc:LocalizedText Key="Reports.PaymentMethods" Classes="sectionTitle" />
+                  <ItemsControl ItemsSource="{Binding EndOfDayPaymentMethods}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:PaymentMethodRow">
+                        <Grid ColumnDefinitions="1.3*,0.9*,0.9*,0.9*" ColumnSpacing="8" Margin="4,3">
+                          <TextBlock Grid.Column="0" Text="{Binding MethodName}" />
+                          <TextBlock Grid.Column="1" Text="{Binding MoneyInText}" />
+                          <TextBlock Grid.Column="2" Text="{Binding MoneyOutText}" />
+                          <TextBlock Grid.Column="3" Text="{Binding NetText}" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="6">
+                  <loc:LocalizedText Key="Reports.EndOfDayLowStock" Classes="sectionTitle" />
+                  <ItemsControl ItemsSource="{Binding EndOfDayLowStock}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:EndOfDayLowStockRow">
+                        <Grid ColumnDefinitions="1.4*,0.8*,0.8*,0.8*" ColumnSpacing="8" Margin="4,3">
+                          <TextBlock Grid.Column="0" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Grid.Column="1" Text="{Binding Sku}" Classes="muted" />
+                          <TextBlock Grid.Column="2" Text="{Binding QuantityText}" />
+                          <TextBlock Grid.Column="3" Text="{Binding ReorderText}" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Grid>
+              <loc:LocalizedText Key="Reports.EndOfDayExpenses" Classes="sectionTitle" />
+              <ItemsControl ItemsSource="{Binding EndOfDayExpenses}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:EndOfDayExpenseRow">
+                    <Grid ColumnDefinitions="1*,1*,1*,1.5*,0.8*" ColumnSpacing="8" Margin="4,3">
+                      <TextBlock Grid.Column="0" Text="{Binding DocumentNumber}" />
+                      <TextBlock Grid.Column="1" Text="{Binding CategoryName}" />
+                      <TextBlock Grid.Column="2" Text="{Binding MethodName}" />
+                      <TextBlock Grid.Column="3" Text="{Binding Description}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="4" Text="{Binding AmountText}" FontWeight="SemiBold" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </StackPanel>
+        </Border>
       </StackPanel>
     </ScrollViewer>
   </Grid>

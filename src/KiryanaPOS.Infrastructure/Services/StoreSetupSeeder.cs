@@ -397,7 +397,8 @@ public sealed class StoreSetupSeeder : IStoreSetupService
         NewPermission("reports.profit", "View profit reports", "Reports"),
         NewPermission("users.manage", "Manage cashier accounts and permissions", "Users"),
         NewPermission("settings.manage", "Manage store settings", "Settings"),
-        NewPermission("backup.manage", "Create and restore backups", "Settings")
+        NewPermission("backup.manage", "Create and restore backups", "Settings"),
+        NewPermission("finance.manage", "Manage chart of accounts and fiscal periods", "Finance")
     ];
 
     private static Unit[] BuildUnits() =>

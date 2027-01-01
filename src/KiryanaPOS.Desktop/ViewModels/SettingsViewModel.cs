@@ -4,6 +4,9 @@ using System.Security.Cryptography;
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using KiryanaPOS.Contracts.Catalog;
+using KiryanaPOS.Contracts.Common;
+using KiryanaPOS.Contracts.Finance;
 using KiryanaPOS.Contracts.Printing;
 using KiryanaPOS.Contracts.Setup;
 using KiryanaPOS.Contracts.System;
@@ -45,6 +48,8 @@ public sealed record LocalizationResourceRow(
     string Summary,
     bool IsActive);
 
+public sealed record AccountParentOption(Guid? Id, string Label);
+
 public partial class SettingsViewModel : PageViewModel
 {
     public SettingsViewModel(ApiClient api) : base(api) { }
@@ -62,8 +67,34 @@ public partial class SettingsViewModel : PageViewModel
     public ObservableCollection<string> DeviceTypes { get; } = ["Desktop", "Mobile", "Printer"];
     public ObservableCollection<NotificationListRow> Notifications { get; } = [];
     public ObservableCollection<LocalizationResourceRow> LocalizationResources { get; } = [];
+    public ObservableCollection<PaymentMethodDto> PaymentMethods { get; } = [];
+    public ObservableCollection<AccountDto> Accounts { get; } = [];
+    public ObservableCollection<AccountParentOption> AccountParents { get; } = [];
+    public ObservableCollection<FiscalPeriodDto> FiscalPeriods { get; } = [];
+    public ObservableCollection<string> AccountTypes { get; } = ["Asset", "Liability", "Equity", "Income", "Expense"];
+    public ObservableCollection<string> NormalBalances { get; } = ["Debit", "Credit"];
 
     [ObservableProperty] private DeviceRow? _selectedDevice;
+    [ObservableProperty] private CatalogLabelDto? _selectedCategoryTranslation;
+    [ObservableProperty] private PaymentMethodDto? _selectedPaymentMethodTranslation;
+    [ObservableProperty] private string _lookupTranslationLanguage = "ur";
+    [ObservableProperty] private string _lookupTranslationName = string.Empty;
+    [ObservableProperty] private bool _lookupTranslationIsActive = true;
+    [ObservableProperty] private AccountDto? _selectedAccount;
+    [ObservableProperty] private AccountParentOption? _selectedAccountParent;
+    [ObservableProperty] private Guid? _editingAccountId;
+    [ObservableProperty] private string _accountCode = string.Empty;
+    [ObservableProperty] private string _accountName = string.Empty;
+    [ObservableProperty] private string _accountType = "Asset";
+    [ObservableProperty] private string _accountNormalBalance = "Debit";
+    [ObservableProperty] private string _accountDescription = string.Empty;
+    [ObservableProperty] private bool _accountIsActive = true;
+    [ObservableProperty] private string _accountEditorTitle = string.Empty;
+    [ObservableProperty] private FiscalPeriodDto? _selectedFiscalPeriod;
+    [ObservableProperty] private Guid? _editingFiscalPeriodId;
+    [ObservableProperty] private string _fiscalPeriodName = string.Empty;
+    [ObservableProperty] private string _fiscalStartDate = string.Empty;
+    [ObservableProperty] private string _fiscalEndDate = string.Empty;
     [ObservableProperty] private NotificationListRow? _selectedNotification;
     [ObservableProperty] private LocalizationResourceRow? _selectedLocalizationResource;
     [ObservableProperty] private string _localizationLanguageCode = "en";
@@ -128,7 +159,10 @@ public partial class SettingsViewModel : PageViewModel
         await ReloadDevicesAsync();
         await ReloadNotificationsAsync();
         await ReloadLocalizedResourcesAsync();
+        await ReloadLookupDataAsync();
+        await ReloadFinanceAsync();
         ResetTemplateEditor();
+        ResetAccountEditor();
         InitializeDeviceDefaults();
     });
 
@@ -361,6 +395,191 @@ public partial class SettingsViewModel : PageViewModel
         SelectedLocalizationResource = LocalizationResources.FirstOrDefault(item => item.Id == saved.Id);
     });
 
+    partial void OnSelectedCategoryTranslationChanged(CatalogLabelDto? value)
+    {
+        if (value is null)
+        {
+            return;
+        }
+
+        SelectedPaymentMethodTranslation = null;
+        _ = RunAsync(async () => ApplyLookupTranslation(
+            await Api.GetCategoryTranslationsAsync(value.Id)));
+    }
+
+    partial void OnSelectedPaymentMethodTranslationChanged(PaymentMethodDto? value)
+    {
+        if (value is null)
+        {
+            return;
+        }
+
+        SelectedCategoryTranslation = null;
+        _ = RunAsync(async () => ApplyLookupTranslation(
+            await Api.GetPaymentMethodTranslationsAsync(value.Id)));
+    }
+
+    partial void OnLookupTranslationLanguageChanged(string value)
+    {
+        var categoryId = SelectedCategoryTranslation?.Id;
+        var paymentMethodId = SelectedPaymentMethodTranslation?.Id;
+        if (categoryId is null && paymentMethodId is null)
+        {
+            return;
+        }
+
+        _ = RunAsync(async () =>
+        {
+            if (categoryId is { } selectedCategoryId)
+            {
+                ApplyLookupTranslation(await Api.GetCategoryTranslationsAsync(selectedCategoryId));
+            }
+            else if (paymentMethodId is { } selectedPaymentMethodId)
+            {
+                ApplyLookupTranslation(await Api.GetPaymentMethodTranslationsAsync(selectedPaymentMethodId));
+            }
+        });
+    }
+
+    private void ApplyLookupTranslation(IReadOnlyList<EntityTranslationDto> translations)
+    {
+        var existing = translations.FirstOrDefault(item =>
+            string.Equals(item.LanguageCode, LookupTranslationLanguage, StringComparison.OrdinalIgnoreCase));
+        LookupTranslationName = existing?.Name ?? string.Empty;
+        LookupTranslationIsActive = existing?.IsActive ?? true;
+    }
+
+    [RelayCommand]
+    private Task SaveCategoryTranslationAsync() => RunAsync(async () =>
+    {
+        if (SelectedCategoryTranslation is null || string.IsNullOrWhiteSpace(LookupTranslationName))
+        {
+            ShowErrorKey("Validation.LocalizationRequired");
+            return;
+        }
+
+        var saved = await Api.SaveCategoryTranslationAsync(
+            SelectedCategoryTranslation.Id,
+            new SaveEntityTranslationRequest(LookupTranslationLanguage, LookupTranslationName.Trim(), LookupTranslationIsActive));
+        ShowStatusKey("Settings.LookupTranslationSaved", SelectedCategoryTranslation.Name, saved.LanguageCode);
+    });
+
+    [RelayCommand]
+    private Task SavePaymentMethodTranslationAsync() => RunAsync(async () =>
+    {
+        if (SelectedPaymentMethodTranslation is null || string.IsNullOrWhiteSpace(LookupTranslationName))
+        {
+            ShowErrorKey("Validation.LocalizationRequired");
+            return;
+        }
+
+        var saved = await Api.SavePaymentMethodTranslationAsync(
+            SelectedPaymentMethodTranslation.Id,
+            new SaveEntityTranslationRequest(LookupTranslationLanguage, LookupTranslationName.Trim(), LookupTranslationIsActive));
+        ShowStatusKey("Settings.LookupTranslationSaved", SelectedPaymentMethodTranslation.Name, saved.LanguageCode);
+    });
+
+    partial void OnSelectedAccountChanged(AccountDto? value)
+    {
+        if (value is null)
+        {
+            return;
+        }
+
+        EditingAccountId = value.Id;
+        SelectedAccountParent = AccountParents.FirstOrDefault(item => item.Id == value.ParentAccountId)
+            ?? AccountParents.FirstOrDefault();
+        AccountCode = value.Code;
+        AccountName = value.Name;
+        AccountType = value.AccountType;
+        AccountNormalBalance = value.NormalBalance;
+        AccountDescription = value.Description ?? string.Empty;
+        AccountIsActive = value.IsActive;
+        AccountEditorTitle = Loc.Format("Settings.EditingAccount", value.Code);
+    }
+
+    [RelayCommand]
+    private void NewAccount() => ResetAccountEditor();
+
+    [RelayCommand]
+    private Task SaveAccountAsync() => RunAsync(async () =>
+    {
+        var saved = await Api.SaveAccountAsync(new SaveAccountRequest(
+            EditingAccountId,
+            AccountCode.Trim(),
+            AccountName.Trim(),
+            AccountType,
+            AccountNormalBalance,
+            SelectedAccountParent?.Id,
+            string.IsNullOrWhiteSpace(AccountDescription) ? null : AccountDescription.Trim(),
+            AccountIsActive));
+        ShowStatusKey("Settings.AccountSaved", saved.Code);
+        await ReloadFinanceAsync();
+        SelectedAccount = Accounts.FirstOrDefault(item => item.Id == saved.Id);
+    });
+
+    partial void OnSelectedFiscalPeriodChanged(FiscalPeriodDto? value)
+    {
+        if (value is null)
+        {
+            return;
+        }
+
+        EditingFiscalPeriodId = value.Id;
+        FiscalPeriodName = value.Name;
+        FiscalStartDate = value.StartDate;
+        FiscalEndDate = value.EndDate;
+    }
+
+    [RelayCommand]
+    private void NewFiscalPeriod()
+    {
+        SelectedFiscalPeriod = null;
+        EditingFiscalPeriodId = null;
+        FiscalPeriodName = string.Empty;
+        FiscalStartDate = string.Empty;
+        FiscalEndDate = string.Empty;
+    }
+
+    [RelayCommand]
+    private Task SaveFiscalPeriodAsync() => RunAsync(async () =>
+    {
+        var saved = await Api.SaveFiscalPeriodAsync(new SaveFiscalPeriodRequest(
+            EditingFiscalPeriodId,
+            FiscalPeriodName.Trim(),
+            FiscalStartDate.Trim(),
+            FiscalEndDate.Trim()));
+        ShowStatusKey("Settings.FiscalPeriodSaved", saved.Name);
+        await ReloadFinanceAsync();
+        SelectedFiscalPeriod = FiscalPeriods.FirstOrDefault(item => item.Id == saved.Id);
+    });
+
+    [RelayCommand]
+    private Task CloseFiscalPeriodAsync() => RunAsync(async () =>
+    {
+        if (SelectedFiscalPeriod is null)
+        {
+            return;
+        }
+
+        var saved = await Api.CloseFiscalPeriodAsync(SelectedFiscalPeriod.Id);
+        ShowStatusKey("Settings.FiscalPeriodClosed", saved.Name);
+        await ReloadFinanceAsync();
+    });
+
+    [RelayCommand]
+    private Task ReopenFiscalPeriodAsync() => RunAsync(async () =>
+    {
+        if (SelectedFiscalPeriod is null)
+        {
+            return;
+        }
+
+        var saved = await Api.ReopenFiscalPeriodAsync(SelectedFiscalPeriod.Id);
+        ShowStatusKey("Settings.FiscalPeriodReopened", saved.Name);
+        await ReloadFinanceAsync();
+    });
+
     [RelayCommand]
     private Task RestoreBackupAsync() => RunAsync(async () =>
     {
@@ -370,6 +589,62 @@ public partial class SettingsViewModel : PageViewModel
         BackupStatus = $"Restored {result.FileName}; safety copy {result.PreRestoreBackup.FileName}";
         await ReloadBackupsAsync();
     });
+
+    private async Task ReloadLookupDataAsync()
+    {
+        var selectedPaymentId = SelectedPaymentMethodTranslation?.Id;
+        var bootstrap = await Api.GetBootstrapAsync();
+        PaymentMethods.Clear();
+        foreach (var method in bootstrap.PaymentMethods) PaymentMethods.Add(method);
+        SelectedPaymentMethodTranslation = PaymentMethods.FirstOrDefault(item => item.Id == selectedPaymentId);
+    }
+
+    private async Task ReloadFinanceAsync()
+    {
+        var selectedAccountId = SelectedAccount?.Id;
+        var selectedParentId = SelectedAccountParent?.Id;
+        var selectedPeriodId = SelectedFiscalPeriod?.Id;
+        Accounts.Clear();
+        foreach (var account in await Api.GetAccountsAsync()) Accounts.Add(account);
+        AccountParents.Clear();
+        AccountParents.Add(new AccountParentOption(null, Loc.Get("Settings.NoParentAccount")));
+        foreach (var account in Accounts)
+        {
+            AccountParents.Add(new AccountParentOption(account.Id, $"{account.Code} · {account.Name}"));
+        }
+
+        FiscalPeriods.Clear();
+        foreach (var period in await Api.GetFiscalPeriodsAsync()) FiscalPeriods.Add(period);
+        SelectedAccount = Accounts.FirstOrDefault(item => item.Id == selectedAccountId);
+        if (SelectedAccount is not null)
+        {
+            SelectedAccountParent = AccountParents.FirstOrDefault(item => item.Id == SelectedAccount.ParentAccountId)
+                ?? AccountParents.FirstOrDefault();
+        }
+        else if (EditingAccountId is null)
+        {
+            SelectedAccountParent = AccountParents.FirstOrDefault(item => item.Id == selectedParentId)
+                ?? AccountParents.FirstOrDefault();
+        }
+
+        SelectedFiscalPeriod = FiscalPeriods.FirstOrDefault(item => item.Id == selectedPeriodId);
+        if (EditingAccountId is not null && SelectedAccount is null) ResetAccountEditor();
+        if (EditingFiscalPeriodId is not null && SelectedFiscalPeriod is null) NewFiscalPeriod();
+    }
+
+    private void ResetAccountEditor()
+    {
+        SelectedAccount = null;
+        EditingAccountId = null;
+        SelectedAccountParent = AccountParents.FirstOrDefault();
+        AccountCode = string.Empty;
+        AccountName = string.Empty;
+        AccountType = "Asset";
+        AccountNormalBalance = "Debit";
+        AccountDescription = string.Empty;
+        AccountIsActive = true;
+        AccountEditorTitle = Loc.Get("Settings.NewAccount");
+    }
 
     private async Task ReloadBackupsAsync()
     {

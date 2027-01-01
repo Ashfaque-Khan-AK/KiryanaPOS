@@ -1,7 +1,7 @@
 # KiryanaPOS Known Issues
 
 **Status date:** 2027-01-01  
-**Baseline:** Release build passes with 0 warnings and 0 errors; **43 unit + 78 integration = 121 tests** pass (see `docs/TEST_RESULTS.md`).
+**Baseline:** Release build passes with 0 warnings and 0 errors; **43 unit + 86 integration = 129 tests** pass (see `docs/TEST_RESULTS.md`).
 **Boundary:** These are the remaining open findings. Items marked deferred are policy/scope limits, not silently redesigned behavior. Each finding records severity, affected module/file, observed vs expected behavior, correction, and corrected/tested status.
 
 ## High priority
@@ -16,13 +16,13 @@
 
 ## Medium priority
 
-### M-1 [Medium] Remaining schema/workflow areas are deferred
-- **Severity:** Medium (scope gap).
-- **Affected file/module:** `SyncQueue`, `SyncHistories`, `SyncConflicts`; low-stock/expense notification automation, per-sale/held-bill device linking, printable statements/end-of-day report detail and account/fiscal-period administration; additive UI/report extensions where not yet wired.
-- **Observed behavior:** Batch/expiry/FEFO tracking, negotiated purchase-return credits, durable receipt templates/print jobs, device registration, in-app notification logs, scheduled/encrypted backup with product-image media archive, stock/slow-moving/expiry reports, product images, effective-dated price types, product translations, store-defined localization overrides, bundled fonts, transfer cancellation and partial receipt are implemented and tested. Cloud sync (`Sync*` tables dormant), low-stock/expense notification automation, per-sale/held-bill device wiring, printable customer/supplier statements/end-of-day detail and account/fiscal-period administration remain deferred.
-- **Expected behavior:** Each deferred capability must stay clearly documented as deferred until implemented transactionally with permissions, tests and additive migrations only if needed.
-- **Recommended correction:** Sequence per `docs/UPDATED_ROADMAP.md`; implement one workflow at a time with journals/movements/ledgers, rollback, permissions and tests.
-- **Corrected/tested status:** **Partially resolved; remaining scope deferred by explicit decision.** Implemented closure workflows are documented in requirements, implementation status and audit report.
+### M-1 [Medium] Cloud sync and PostgreSQL remain deferred
+- **Severity:** Medium (scope gap for multi-store/cloud).
+- **Affected file/module:** `SyncQueue`, `SyncHistories`, `SyncConflicts`; future PostgreSQL/sync services.
+- **Observed behavior:** The deferred single-PC software batch is implemented and tested: category/payment-method translations via `LocalizedResources`, automated low-stock/expense Owner notifications, per-sale/held-bill device linkage and validated request device attribution, optional backdated sales/expenses restricted to an existing open fiscal period, printable customer/supplier statements and detailed end-of-day reports, finance account/fiscal-period administration, and 15 additive consistency triggers. Cloud sync (`Sync*` tables dormant) and PostgreSQL/conflict handling remain deferred by explicit policy/scope.
+- **Expected behavior:** Deferred cloud/sync capabilities stay clearly marked until separately approved and implemented with conflict policy, transactional guarantees and tests; current single-PC workflows use the documented approved demo defaults.
+- **Recommended correction:** Continue per `docs/UPDATED_ROADMAP.md` only after explicit cloud/LAN approval; keep single-PC loopback for the demonstration.
+- **Corrected/tested status:** **Deferred by explicit decision; local deferred workflows resolved and tested.** Implemented closure workflows are documented in requirements, implementation status, decisions and audit report.
 
 ### M-2 [Medium] SQLite multi-terminal contention is not verified at LAN scale
 - **Severity:** Medium (reliability/performance under concurrency).
@@ -35,41 +35,41 @@
 ### M-3 [Medium] Database triggers do not mirror every application-level invariant
 - **Severity:** Medium (defense-in-depth residual risk).
 - **Affected file/module:** Migrations/triggers, `SalesService`, `PurchasingService`, inventory/accounting posting services.
-- **Observed behavior:** SQLite triggers enforce append-only ledger/item immutability, header delete bans and local check constraints, but do not enforce cumulative return limits, journal-line sum equals header totals, stock balance recomputation or every header economic combination. Those invariants rely on transactional application services and integration tests.
+- **Observed behavior:** 46 SQLite triggers enforce append-only ledger/item immutability, header delete bans, posted financial-field immutability on Sales/Purchases/SaleReturns/PurchaseReturns/Payments/Expenses/JournalEntries, reversed-state finality (except intentional purchase reopening via purchase-return reversal) and non-negative StockBalances/ProductBatches. Cross-row invariants still not expressible as local triggers—cumulative return limits, journal-line sum equals header totals, stock balance recomputation and batch conservation—remain enforced by transactional application services and integration tests.
 - **Expected behavior:** Posting services remain the only write path; stronger database checks would add direct-SQL protection if required for compliance.
-- **Recommended correction:** Keep posted documents immutable in services; in a future additive migration add triggers for header economic immutability and journal/stock consistency where SQLite can express them, with regression tests.
-- **Corrected/tested status:** **Open/accepted residual risk.** Service-level invariants are covered by passing integration tests.
+- **Recommended correction:** Keep posted documents immutable in services and triggers; consider future additive triggers only for invariants SQLite can express efficiently without breaking reversal flows, with regression tests.
+- **Corrected/tested status:** **Partially resolved; accepted residual risk.** Financial immutability/finality/negative-quantity triggers are added and directly tested; service-level cross-row invariants remain covered by passing integration tests.
 
 ### M-4 [Medium] Release verification gaps for GUI, printing, deployment and hardware
 - **Severity:** Medium (release readiness).
 - **Affected file/module:** Desktop UI automation/manual smoke, physical printer/spooler output, bundled Urdu/Sindhi font shaping on target hardware, Windows installer/service startup, target-hardware restore drills, non-loopback network acceptance.
-- **Observed behavior:** Automated coverage includes service/API/SQLite integration, including scheduled encrypted backup/restore with product-image media archive, durable print jobs, batch workflows, reports, product images/prices/translations, localization overrides, transfer cancellation/partial receipt and device/notification services plus desktop build/localization parity. Fresh manual GUI interaction smoke on target Windows hardware, physical receipt/A4 printer output, manual Urdu/Sindhi font shaping, installer/service behavior, target-hardware restore drills and genuine non-loopback network acceptance have not been recorded in this environment.
+- **Observed behavior:** Automated coverage includes service/API/SQLite integration, including scheduled encrypted backup/restore with product-image media archive, durable print jobs, batch workflows, reports, product/category/payment-method translations, localization overrides, transfer cancellation/partial receipt, automated notifications, backdated postings, finance admin and device attribution plus desktop build/localization parity. Fresh manual GUI interaction smoke on target Windows hardware, physical receipt/A4 printer output, manual Urdu/Sindhi font shaping, installer/service behavior, target-hardware restore drills and genuine non-loopback network acceptance have not been recorded in this environment.
 - **Expected behavior:** Before production release, execute and record target-hardware UI smoke/automation, printer output, bundled-font shaping, backup/restore drills, installer and network-boundary tests.
-- **Recommended correction:** Use the manual acceptance checklist in `docs/TESTING.md`/`docs/DEPLOYMENT.md`; add UI automation where feasible; verify printed output on supported printers and run target-hardware restore drills.
+- **Recommended correction:** Use the manual acceptance checklist in `docs/DEMO_CHECKLIST.md` (and `docs/TESTING.md`/`docs/DEPLOYMENT.md`); add UI automation where feasible; verify printed output on supported printers and run target-hardware restore drills.
 - **Corrected/tested status:** **Partially verified.** Automated service/API, backup encryption/scheduling/media archive restore, durable print rendering, closure workflows and localization parity pass; physical/manual environment items remain open.
 
 ### M-5 [Medium] Negative-stock policy limits and complete audit payloads are absent
 - **Severity:** Medium (policy/audit defense-in-depth).
 - **Affected file/module:** Permission/role configuration, posting services, `AuditLogs` writes.
-- **Observed behavior:** Owner-configurable per-cashier maximum discount percentages are enforced for sales and held-bill completion. Negative-stock authorization limits and comprehensive before/after JSON/correlation audit records for every master-data change are still absent. Device/template/print/notification/backup/batch workflows now append audit entries.
+- **Observed behavior:** Owner-configurable per-cashier maximum discount percentages are enforced for sales and held-bill completion. The approved demo policy does not permit negative stock (application checks and 2 new DB triggers reject it). Correlation/HTTP/IP/device attribution and before/after JSON now cover category, brand, store profile, localization, category/payment-method translation and finance account/period changes, plus posting/notification/device/template/print/backup workflows; some older master-data audit writes still carry only summary details rather than uniform before/after JSON.
 - **Expected behavior:** Sensitive thresholds and high-risk actions have documented enforcement and sufficient audit detail.
-- **Recommended correction:** Decide whether negative stock should ever be authorized; if so, add policy/service/database enforcement and tests. Expand audit payload/correlation coverage.
-- **Corrected/tested status:** **Partially implemented.** Cashier discount cap is stored per user and enforced with tests; negative-stock authorization is not offered (insufficient stock is rejected); audit coverage expanded for new workflows but not uniform before/after payloads.
+- **Recommended correction:** Keep negative stock unauthorized unless policy changes; continue expanding uniform before/after payloads for remaining older audit actions in future additive changes.
+- **Corrected/tested status:** **Partially implemented.** Cashier discount cap and no-negative-stock are enforced with tests; audit attribution/before-after coverage is expanded and tested for the deferred batch, with residual uniform-payload work remaining for older admin actions.
 
 ## Low priority / policy notes
 
-### L-1 [Low] Localized entity names and manual font shaping remain incomplete
-- **Severity:** Low (localization feature completeness).
-- **Affected file/module:** `ProductTranslations`/`LocalizedResources` usage, `Category`/payment-method display names, bundled Urdu/Sindhi fonts (`src/KiryanaPOS.Desktop/Assets/Fonts`).
-- **Observed behavior:** UI labels/messages are localized across 723 keys with parity checks, device registration/attribution is implemented for print jobs/settings, product Urdu/Sindhi names are translatable and displayed/searched by active language, store-defined `LocalizedResources` overrides are administrable with override precedence, and OFL Noto Nastaliq Urdu / Noto Naskh Arabic fonts are bundled for Urdu/Sindhi. Category and payment-method master names remain stored display names rather than translated through a translation table; manual shaping acceptance of bundled fonts on target Windows machines/printers is not yet recorded.
-- **Expected behavior:** Product and catalog entity labels are localized where required, and bundled fonts are verified on target hardware/printer output.
-- **Recommended correction:** Complete per-target manual shaping acceptance and decide whether category/payment-method names need a new additive translation mechanism; no schema change was needed for delivered product translations or resource overrides.
-- **Corrected/tested status:** **Partially resolved/tested.** Product translations, resource overrides and bundled font resources are implemented with automated parity/override tests; category/payment-name translation and manual shaping acceptance remain open.
+### L-1 [Low] Manual bundled-font shaping acceptance remains open
+- **Severity:** Low (target-environment UI/printing acceptance).
+- **Affected file/module:** Bundled Urdu/Sindhi fonts (`src/KiryanaPOS.Desktop/Assets/Fonts`), manual Windows GUI/printing checks.
+- **Observed behavior:** UI labels/messages are localized across 775 keys with parity checks, product Urdu/Sindhi names are translatable and displayed/searched by active language, category/payment-method names are translated through existing `LocalizedResources` namespaces `CategoryName`/`PaymentMethodName`, store-defined `LocalizedResources` overrides are administrable with override precedence, statements/EOD HTML emit `lang`/`dir`, and OFL Noto Nastaliq Urdu / Noto Naskh Arabic fonts are bundled for Urdu/Sindhi. Automated tests verify API/desktop localization mapping and parity, but manual shaping acceptance of the bundled fonts on target Windows machines/printers is not yet recorded.
+- **Expected behavior:** Bundled fonts render correctly for Urdu/Sindhi on target hardware and printed output.
+- **Recommended correction:** Complete the manual font/GUI/RTL checklist in `docs/DEMO_CHECKLIST.md` on target Windows hardware/printers; no schema change was needed for entity translations or overrides.
+- **Corrected/tested status:** **Software implemented/tested; manual shaping acceptance open.** Entity translation APIs/UI/bootstrap mapping and font resources are implemented with automated tests; physical rendering acceptance remains target-hardware work.
 
-### L-2 [Low] Remaining sync and policy workflow extensions
-- **Severity:** Low (scope extensions / policy decisions).
-- **Affected file/module:** `Sync*` tables, notification/report/device-link workflows, tax/accounting policy configuration.
-- **Observed behavior:** Inter-branch transfers now support create/dispatch/full-or-partial receive and draft/in-transit cancellation with source restoration; product image management and effective-dated Retail/Wholesale/MinimumSale/PurchaseReference prices are implemented. Cloud sync is not implemented and `Sync*` tables are dormant; low-stock/expense notification automation, per-sale/held-bill device links, printable statements/end-of-day report detail and account/fiscal-period admin remain deferred; final tax model, chart-of-accounts/variance sign-off, minimum/wholesale enforcement policy and per-branch credit-limit policy remain open decisions.
+### L-2 [Low] Remaining cloud and production-policy extensions
+- **Severity:** Low (scope extensions / production policy decisions).
+- **Affected file/module:** `Sync*` tables, cloud/PostgreSQL architecture, production tax/accounting policy.
+- **Observed behavior:** The deferred single-PC software batch is now implemented and tested (translations, notifications, device links, backdating policy, statements/EOD, finance admin, consistency triggers) under approved demo defaults. Cloud sync/PostgreSQL is not implemented and `Sync*` tables are dormant; final production tax model, chart-of-accounts/variance sign-off, per-branch credit-limit policy and secure LAN mode remain open/deferred decisions beyond the approved demo defaults.
 - **Expected behavior:** Extensions are added only under approved business policy with additive schema changes (if any), transaction/accounting rules, permissions and tests.
-- **Recommended correction:** Approve policy decisions first, then implement per `docs/UPDATED_ROADMAP.md`; keep current loopback-only single-PC boundary meanwhile.
-- **Corrected/tested status:** **Partially resolved; remaining scope deferred by policy/scope.** Desktop retry/idempotency, transfer cancellation/partial receipt, product images/prices/translations, localization overrides and bundled font resources are implemented and verified.
+- **Recommended correction:** Approve production/cloud/LAN policy decisions first, then implement per `docs/UPDATED_ROADMAP.md`; keep the current loopback-only single-PC boundary meanwhile.
+- **Corrected/tested status:** **Single-PC software deferred batch resolved; cloud/LAN/production sign-off deferred by policy/scope.** All implemented workflows are verified by automated Release tests; remaining environment/manual items are tracked in M-4/L-1.

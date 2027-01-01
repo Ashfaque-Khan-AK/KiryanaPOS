@@ -62,7 +62,7 @@ public sealed class SchemaTests
         {
             command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'TR_%';";
             var triggerCount = Convert.ToInt32(await command.ExecuteScalarAsync());
-            Assert.Equal(31, triggerCount);
+            Assert.Equal(46, triggerCount);
         }
 
         await using (var command = connection.CreateCommand())

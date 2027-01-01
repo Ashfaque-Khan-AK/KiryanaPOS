@@ -30,6 +30,25 @@ public static class DisplayText
             ? string.Empty
             : LocalizationManager.Instance.GetOrRaw("PriceType." + priceType, priceType);
 
+    public static string CategoryName(CategoryDto category, string? languageCode = null) =>
+        LocalizedLookupName(category.Name, category.Translations, languageCode);
+
+    public static string PaymentMethodName(PaymentMethodDto method, string? languageCode = null) =>
+        LocalizedLookupName(method.Name, method.Translations, languageCode);
+
+    private static string LocalizedLookupName(
+        string fallback,
+        IReadOnlyList<EntityTranslationDto>? translations,
+        string? languageCode)
+    {
+        var language = languageCode ?? LocalizationManager.Instance.LanguageCode;
+        var translation = translations?.FirstOrDefault(item =>
+            item.IsActive
+            && string.Equals(item.LanguageCode, language, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(item.Name));
+        return translation?.Name ?? fallback;
+    }
+
     public static string ProductName(ProductDto product, string? languageCode = null)
     {
         var language = languageCode ?? LocalizationManager.Instance.LanguageCode;

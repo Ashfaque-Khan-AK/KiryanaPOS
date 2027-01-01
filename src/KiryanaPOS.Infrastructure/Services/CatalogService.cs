@@ -8,6 +8,7 @@ using KiryanaPOS.Contracts.Parties;
 using KiryanaPOS.Contracts.Setup;
 using KiryanaPOS.Domain.Catalog;
 using KiryanaPOS.Domain.Common;
+using KiryanaPOS.Domain.Core;
 using KiryanaPOS.Domain.Finance;
 using KiryanaPOS.Domain.Inventory;
 using KiryanaPOS.Domain.Parties;
@@ -68,12 +69,19 @@ public sealed class CatalogService : ICatalogService
             .Select(unit => new UnitDto(unit.Id, unit.Code, unit.Name, unit.Symbol, unit.Dimension.ToString()))
             .ToListAsync(cancellationToken);
 
-        var categories = await _db.Categories
+        var categoryResources = await LoadTranslationsAsync(context.Store.Id, CategoryTranslationNamespace, cancellationToken);
+        var categoryEntities = await _db.Categories
             .Where(category => category.StoreId == context.Store.Id && !category.IsDeleted && category.IsActive)
             .OrderBy(category => category.SortOrder)
             .ThenBy(category => category.Name)
-            .Select(category => new CategoryDto(category.Id, category.Code, category.Name))
             .ToListAsync(cancellationToken);
+        var categories = categoryEntities
+            .Select(category => new CategoryDto(
+                category.Id,
+                category.Code,
+                category.Name,
+                categoryResources.GetValueOrDefault(category.Id) ?? []))
+            .ToList();
 
         var brands = await _db.Brands
             .Where(brand => brand.StoreId == context.Store.Id && !brand.IsDeleted && brand.IsActive)
@@ -81,18 +89,22 @@ public sealed class CatalogService : ICatalogService
             .Select(brand => new CatalogLabelDto(brand.Id, brand.Code, brand.Name, brand.Description, brand.IsActive))
             .ToListAsync(cancellationToken);
 
-        var methods = await _db.PaymentMethods
+        var methodResources = await LoadTranslationsAsync(context.Store.Id, PaymentMethodTranslationNamespace, cancellationToken);
+        var methodEntities = await _db.PaymentMethods
             .Where(method => method.StoreId == context.Store.Id && !method.IsDeleted && method.IsActive)
             .OrderBy(method => method.SortOrder)
             .ThenBy(method => method.Name)
+            .ToListAsync(cancellationToken);
+        var methods = methodEntities
             .Select(method => new PaymentMethodDto(
                 method.Id,
                 method.Code,
                 method.Name,
                 method.Kind.ToString(),
                 method.IsCashDrawer,
-                method.RequiresReference))
-            .ToListAsync(cancellationToken);
+                method.RequiresReference,
+                methodResources.GetValueOrDefault(method.Id) ?? []))
+            .ToList();
 
         var customers = await _db.Customers
             .Where(customer => customer.StoreId == context.Store.Id && !customer.IsDeleted)
@@ -1267,6 +1279,195 @@ public sealed class CatalogService : ICatalogService
         {
             // The database record is already removed; an orphaned local image file is harmless.
         }
+    }
+
+    public async Task<IReadOnlyList<EntityTranslationDto>> GetCategoryTranslationsAsync(
+        Guid categoryId,
+        CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var exists = await _db.Categories.AnyAsync(
+            item => item.Id == categoryId && item.StoreId == context.Store.Id && !item.IsDeleted,
+            cancellationToken);
+        if (!exists)
+        {
+            throw AppException.NotFound("Category was not found.");
+        }
+
+        return await LoadEntityTranslationsAsync(context.Store.Id, CategoryTranslationNamespace, categoryId, cancellationToken);
+    }
+
+    public Task<EntityTranslationDto> SaveCategoryTranslationAsync(
+        Guid categoryId,
+        SaveEntityTranslationRequest request,
+        CancellationToken cancellationToken = default) =>
+        SaveEntityTranslationAsync(
+            CategoryTranslationNamespace,
+            categoryId,
+            request,
+            (db, storeId, id, ct) => db.Categories.AnyAsync(
+                item => item.Id == id && item.StoreId == storeId && !item.IsDeleted,
+                ct),
+            nameof(Category),
+            "category.translation_saved",
+            cancellationToken);
+
+    public async Task<IReadOnlyList<EntityTranslationDto>> GetPaymentMethodTranslationsAsync(
+        Guid paymentMethodId,
+        CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var exists = await _db.PaymentMethods.AnyAsync(
+            item => item.Id == paymentMethodId && item.StoreId == context.Store.Id && !item.IsDeleted,
+            cancellationToken);
+        if (!exists)
+        {
+            throw AppException.NotFound("Payment method was not found.");
+        }
+
+        return await LoadEntityTranslationsAsync(context.Store.Id, PaymentMethodTranslationNamespace, paymentMethodId, cancellationToken);
+    }
+
+    public Task<EntityTranslationDto> SavePaymentMethodTranslationAsync(
+        Guid paymentMethodId,
+        SaveEntityTranslationRequest request,
+        CancellationToken cancellationToken = default) =>
+        SaveEntityTranslationAsync(
+            PaymentMethodTranslationNamespace,
+            paymentMethodId,
+            request,
+            (db, storeId, id, ct) => db.PaymentMethods.AnyAsync(
+                item => item.Id == id && item.StoreId == storeId && !item.IsDeleted,
+                ct),
+            nameof(PaymentMethod),
+            "payment_method.translation_saved",
+            cancellationToken);
+
+    private const string CategoryTranslationNamespace = "CategoryName";
+    private const string PaymentMethodTranslationNamespace = "PaymentMethodName";
+
+    private async Task<Dictionary<Guid, IReadOnlyList<EntityTranslationDto>>> LoadTranslationsAsync(
+        Guid storeId,
+        string resourceNamespace,
+        CancellationToken cancellationToken)
+    {
+        var resources = await _db.LocalizedResources
+            .Where(item => item.StoreId == storeId
+                           && item.ResourceNamespace == resourceNamespace
+                           && item.IsActive)
+            .OrderBy(item => item.LanguageCode)
+            .ToListAsync(cancellationToken);
+        var grouped = new Dictionary<Guid, List<EntityTranslationDto>>();
+        foreach (var resource in resources)
+        {
+            if (!Guid.TryParse(resource.ResourceKey, out var entityId) || string.IsNullOrWhiteSpace(resource.Value))
+            {
+                continue;
+            }
+
+            if (!grouped.TryGetValue(entityId, out var list))
+            {
+                list = [];
+                grouped[entityId] = list;
+            }
+
+            list.Add(new EntityTranslationDto(resource.LanguageCode, resource.Value, resource.IsActive));
+        }
+
+        return grouped.ToDictionary(
+            pair => pair.Key,
+            pair => (IReadOnlyList<EntityTranslationDto>)pair.Value.OrderBy(item => item.LanguageCode).ToArray());
+    }
+
+    private async Task<IReadOnlyList<EntityTranslationDto>> LoadEntityTranslationsAsync(
+        Guid storeId,
+        string resourceNamespace,
+        Guid entityId,
+        CancellationToken cancellationToken)
+    {
+        var key = entityId.ToString("D");
+        return await _db.LocalizedResources
+            .Where(item => item.StoreId == storeId
+                           && item.ResourceNamespace == resourceNamespace
+                           && item.ResourceKey == key)
+            .OrderBy(item => item.LanguageCode)
+            .Select(item => new EntityTranslationDto(item.LanguageCode, item.Value, item.IsActive))
+            .ToListAsync(cancellationToken);
+    }
+
+    private async Task<EntityTranslationDto> SaveEntityTranslationAsync(
+        string resourceNamespace,
+        Guid entityId,
+        SaveEntityTranslationRequest request,
+        Func<KiryanaDbContext, Guid, Guid, CancellationToken, Task<bool>> exists,
+        string entityType,
+        string auditAction,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var languageCode = (request.LanguageCode ?? string.Empty).Trim().ToLowerInvariant();
+        var value = (request.Name ?? string.Empty).Trim();
+        if (languageCode.Length == 0 || !await _db.Languages.AnyAsync(item => item.Code == languageCode, cancellationToken))
+        {
+            throw AppException.Validation("translation_language_invalid", "Select a configured language code.");
+        }
+
+        if (value.Length is < 1 or > 128)
+        {
+            throw AppException.Validation("translation_name_invalid", "A translated name is required and must be at most 128 characters.");
+        }
+
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        await PostingPermissions.RequireAsync(_db, context.Operator, "catalog.manage", cancellationToken);
+        if (!await exists(_db, context.Store.Id, entityId, cancellationToken))
+        {
+            throw AppException.NotFound($"{entityType} was not found.");
+        }
+
+        var resourceKey = entityId.ToString("D");
+        var existing = await _db.LocalizedResources.FirstOrDefaultAsync(
+            item => item.StoreId == context.Store.Id
+                    && item.LanguageCode == languageCode
+                    && item.ResourceNamespace == resourceNamespace
+                    && item.ResourceKey == resourceKey,
+            cancellationToken);
+        var beforeJson = existing is null
+            ? null
+            : System.Text.Json.JsonSerializer.Serialize(new { existing.Value, existing.IsActive });
+        var now = DateTimeOffset.UtcNow;
+        var entity = existing ?? new LocalizedResource
+        {
+            StoreId = context.Store.Id,
+            LanguageCode = languageCode,
+            ResourceNamespace = resourceNamespace,
+            ResourceKey = resourceKey,
+            CreatedAtUtc = now,
+            CreatedByUserId = context.Operator.Id
+        };
+        entity.Value = value;
+        entity.Description = $"Translated name for {entityType} {entityId:D}";
+        entity.IsActive = request.IsActive;
+        entity.UpdatedAtUtc = now;
+        entity.UpdatedByUserId = context.Operator.Id;
+        if (existing is null)
+        {
+            _db.LocalizedResources.Add(entity);
+        }
+
+        var afterJson = System.Text.Json.JsonSerializer.Serialize(new { entity.Value, entity.IsActive });
+        PostingSupport.AddAudit(
+            _db,
+            context,
+            auditAction,
+            nameof(LocalizedResource),
+            entity.Id,
+            $"{languageCode} · {resourceNamespace} · {resourceKey}",
+            beforeJson,
+            afterJson);
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new EntityTranslationDto(entity.LanguageCode, entity.Value, entity.IsActive);
     }
 
     private async Task EnsureProductExistsAsync(Guid storeId, Guid productId, CancellationToken cancellationToken)

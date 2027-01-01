@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Net;
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KiryanaPOS.Contracts.Catalog;
+using KiryanaPOS.Contracts.Parties;
 using KiryanaPOS.Contracts.Reports;
 using KiryanaPOS.Domain.Common;
 using KiryanaPOS.Desktop.Services;
@@ -60,12 +62,36 @@ public sealed record ExpiryReportRow(
     string ExpiryText,
     string RemainingText);
 
+public sealed record StatementLineRow(
+    string DateText,
+    string TypeText,
+    string DocumentText,
+    string Description,
+    string DebitText,
+    string CreditText,
+    string BalanceText);
+
+public sealed record EndOfDayExpenseRow(
+    string DocumentNumber,
+    string CategoryName,
+    string MethodName,
+    string Description,
+    string AmountText);
+
+public sealed record EndOfDayLowStockRow(
+    string Name,
+    string Sku,
+    string QuantityText,
+    string ReorderText);
+
 public partial class ReportsViewModel : PageViewModel
 {
     private ReportOverviewDto? _report;
     private StockReportDto? _stockReport;
     private SlowMovingStockReportDto? _slowMovingReport;
     private InventoryBatchReportDto? _expiryReport;
+    private PartyStatementDto? _statement;
+    private EndOfDayReportDto? _endOfDay;
 
     public ReportsViewModel(ApiClient api)
         : base(api)
@@ -142,6 +168,27 @@ public partial class ReportsViewModel : PageViewModel
     [ObservableProperty] private string _statementAssets = "Rs 0.00";
     [ObservableProperty] private string _statementLiabilities = "Rs 0.00";
     [ObservableProperty] private string _statementEquity = "Rs 0.00";
+
+    public ObservableCollection<CustomerDto> StatementCustomers { get; } = [];
+    public ObservableCollection<SupplierDto> StatementSuppliers { get; } = [];
+    public ObservableCollection<StatementLineRow> StatementLines { get; } = [];
+    public ObservableCollection<PaymentMethodRow> EndOfDayPaymentMethods { get; } = [];
+    public ObservableCollection<EndOfDayExpenseRow> EndOfDayExpenses { get; } = [];
+    public ObservableCollection<EndOfDayLowStockRow> EndOfDayLowStock { get; } = [];
+    [ObservableProperty] private CustomerDto? _selectedStatementCustomer;
+    [ObservableProperty] private SupplierDto? _selectedStatementSupplier;
+    [ObservableProperty] private string _statementFromDateText = string.Empty;
+    [ObservableProperty] private string _statementToDateText = string.Empty;
+    [ObservableProperty] private bool _hasStatement;
+    [ObservableProperty] private string _statementTitle = string.Empty;
+    [ObservableProperty] private string _statementOpening = "Rs 0.00";
+    [ObservableProperty] private string _statementClosing = "Rs 0.00";
+    [ObservableProperty] private string _endOfDayDateText = string.Empty;
+    [ObservableProperty] private bool _hasEndOfDay;
+    [ObservableProperty] private string _endOfDayTitle = string.Empty;
+    [ObservableProperty] private string _endOfDaySalesSummary = string.Empty;
+    [ObservableProperty] private string _endOfDayCashSummary = string.Empty;
+    [ObservableProperty] private string _endOfDayBalanceSummary = string.Empty;
 
     public override Task LoadAsync() => RunAsync(async () =>
     {
@@ -230,8 +277,6 @@ public partial class ReportsViewModel : PageViewModel
         await RunAsync(() => LoadReportCoreAsync(from, to));
     }
 
-    protected override void OnLanguageChanged() => Project();
-
     private async Task LoadReportCoreAsync()
     {
         var from = DateOnly.ParseExact(FromDateText, "yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -248,7 +293,294 @@ public partial class ReportsViewModel : PageViewModel
         FromDateText = _report.FromDate;
         ToDateText = _report.ToDate;
         HasReport = true;
+        if (string.IsNullOrWhiteSpace(StatementFromDateText)) StatementFromDateText = _report.FromDate;
+        if (string.IsNullOrWhiteSpace(StatementToDateText)) StatementToDateText = _report.ToDate;
+        if (string.IsNullOrWhiteSpace(EndOfDayDateText)) EndOfDayDateText = _report.ToDate;
+        await LoadPartiesCoreAsync();
+        if (DateOnly.TryParseExact(EndOfDayDateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var eodDate))
+        {
+            ApplyEndOfDay(await Api.GetEndOfDayReportAsync(eodDate));
+        }
         Project();
+    }
+
+    private async Task LoadPartiesCoreAsync()
+    {
+        var selectedCustomerId = SelectedStatementCustomer?.Id;
+        var selectedSupplierId = SelectedStatementSupplier?.Id;
+        StatementCustomers.Clear();
+        foreach (var customer in await Api.GetCustomersAsync()) StatementCustomers.Add(customer);
+        StatementSuppliers.Clear();
+        foreach (var supplier in await Api.GetSuppliersAsync()) StatementSuppliers.Add(supplier);
+        SelectedStatementCustomer = StatementCustomers.FirstOrDefault(item => item.Id == selectedCustomerId)
+            ?? StatementCustomers.FirstOrDefault(item => item.IsActive);
+        SelectedStatementSupplier = StatementSuppliers.FirstOrDefault(item => item.Id == selectedSupplierId)
+            ?? StatementSuppliers.FirstOrDefault(item => item.IsActive);
+    }
+
+    [RelayCommand]
+    private Task LoadCustomerStatementAsync() => RunAsync(async () =>
+    {
+        if (SelectedStatementCustomer is null)
+        {
+            ShowErrorKey("Validation.StatementPartyRequired");
+            return;
+        }
+
+        if (!TryParseStatementDates(out var from, out var to))
+        {
+            return;
+        }
+
+        ApplyStatement(await Api.GetCustomerStatementAsync(SelectedStatementCustomer.Id, from, to));
+        ShowStatusKey("Reports.StatementLoaded", _statement?.Name ?? string.Empty);
+    });
+
+    [RelayCommand]
+    private Task LoadSupplierStatementAsync() => RunAsync(async () =>
+    {
+        if (SelectedStatementSupplier is null)
+        {
+            ShowErrorKey("Validation.StatementPartyRequired");
+            return;
+        }
+
+        if (!TryParseStatementDates(out var from, out var to))
+        {
+            return;
+        }
+
+        ApplyStatement(await Api.GetSupplierStatementAsync(SelectedStatementSupplier.Id, from, to));
+        ShowStatusKey("Reports.StatementLoaded", _statement?.Name ?? string.Empty);
+    });
+
+    [RelayCommand]
+    private Task LoadEndOfDayAsync() => RunAsync(async () =>
+    {
+        if (!DateOnly.TryParseExact(EndOfDayDateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+        {
+            ShowErrorKey("Validation.DateInvalid");
+            return;
+        }
+
+        ApplyEndOfDay(await Api.GetEndOfDayReportAsync(date));
+        ShowStatusKey("Reports.EndOfDayLoaded", EndOfDayDateText);
+    });
+
+    [RelayCommand]
+    private Task ExportStatementHtmlAsync() => RunAsync(async () =>
+    {
+        if (_statement is null)
+        {
+            ShowErrorKey("Reports.NoStatementToExport");
+            return;
+        }
+
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "KiryanaPOS", "Statements");
+        Directory.CreateDirectory(root);
+        var fileName = $"statement-{_statement.PartyType.ToLowerInvariant()}-{_statement.Code}-{_statement.FromDate}-{_statement.ToDate}.html"
+            .Replace(' ', '-');
+        var path = Path.Combine(root, fileName);
+        var html = new StringBuilder();
+        html.Append("<!doctype html><html lang=\"").Append(WebUtility.HtmlEncode(Loc.LanguageCode))
+            .Append("\" dir=\"").Append(Loc.IsRightToLeft ? "rtl" : "ltr")
+            .Append("\"><head><meta charset=\"utf-8\"><title>")
+            .Append(WebUtility.HtmlEncode(StatementTitle))
+            .Append("</title><style>body{font-family:Segoe UI,Arial,sans-serif;margin:24px;color:#111}h1{font-size:20px}table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #999;padding:6px;text-align:left;font-size:12px}th{background:#eee}</style></head><body>");
+        html.Append("<h1>").Append(WebUtility.HtmlEncode(StatementTitle)).Append("</h1>");
+        html.Append("<p>").Append(WebUtility.HtmlEncode(_statement.Name)).Append(" · ")
+            .Append(WebUtility.HtmlEncode(_statement.Phone ?? string.Empty)).Append("</p>");
+        html.Append("<p>").Append(WebUtility.HtmlEncode(Loc.Get("Reports.OpeningBalance"))).Append(": ")
+            .Append(WebUtility.HtmlEncode(StatementOpening)).Append(" · ")
+            .Append(WebUtility.HtmlEncode(Loc.Get("Reports.ClosingBalance"))).Append(": ")
+            .Append(WebUtility.HtmlEncode(StatementClosing)).Append("</p>");
+        html.Append("<table><tr><th>").Append(WebUtility.HtmlEncode(Loc.Get("Common.Date")))
+            .Append("</th><th>").Append(WebUtility.HtmlEncode(Loc.Get("Reports.Type")))
+            .Append("</th><th>").Append(WebUtility.HtmlEncode(Loc.Get("Reports.Document")))
+            .Append("</th><th>").Append(WebUtility.HtmlEncode(Loc.Get("Reports.Description")))
+            .Append("</th><th>").Append(WebUtility.HtmlEncode(Loc.Get("Reports.Debit")))
+            .Append("</th><th>").Append(WebUtility.HtmlEncode(Loc.Get("Reports.Credit")))
+            .Append("</th><th>").Append(WebUtility.HtmlEncode(Loc.Get("Reports.Balance")))
+            .Append("</th></tr>");
+        foreach (var line in StatementLines)
+        {
+            html.Append("<tr><td>").Append(WebUtility.HtmlEncode(line.DateText))
+                .Append("</td><td>").Append(WebUtility.HtmlEncode(line.TypeText))
+                .Append("</td><td>").Append(WebUtility.HtmlEncode(line.DocumentText))
+                .Append("</td><td>").Append(WebUtility.HtmlEncode(line.Description))
+                .Append("</td><td>").Append(WebUtility.HtmlEncode(line.DebitText))
+                .Append("</td><td>").Append(WebUtility.HtmlEncode(line.CreditText))
+                .Append("</td><td>").Append(WebUtility.HtmlEncode(line.BalanceText))
+                .Append("</td></tr>");
+        }
+        html.Append("</table></body></html>");
+        await File.WriteAllTextAsync(path, html.ToString(), Encoding.UTF8);
+        ShowStatusKey("Reports.Exported", path);
+    });
+
+    [RelayCommand]
+    private Task ExportEndOfDayHtmlAsync() => RunAsync(async () =>
+    {
+        if (_endOfDay is null)
+        {
+            ShowErrorKey("Reports.NoEndOfDayToExport");
+            return;
+        }
+
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "KiryanaPOS", "EndOfDay");
+        Directory.CreateDirectory(root);
+        var path = Path.Combine(root, $"end-of-day-{_endOfDay.BusinessDate}.html");
+        var html = new StringBuilder();
+        html.Append("<!doctype html><html lang=\"").Append(WebUtility.HtmlEncode(Loc.LanguageCode))
+            .Append("\" dir=\"").Append(Loc.IsRightToLeft ? "rtl" : "ltr")
+            .Append("\"><head><meta charset=\"utf-8\"><title>")
+            .Append(WebUtility.HtmlEncode(EndOfDayTitle))
+            .Append("</title><style>body{font-family:Segoe UI,Arial,sans-serif;margin:24px;color:#111}h1{font-size:20px}h2{font-size:15px;margin-top:18px}table{border-collapse:collapse;width:100%;margin-top:8px}th,td{border:1px solid #999;padding:6px;text-align:left;font-size:12px}th{background:#eee}</style></head><body>");
+        html.Append("<h1>").Append(WebUtility.HtmlEncode(Loc.Get("Reports.EndOfDayTitle"))).Append("</h1>");
+        html.Append("<p>").Append(WebUtility.HtmlEncode(EndOfDayTitle)).Append("</p>");
+        html.Append("<p>").Append(WebUtility.HtmlEncode(EndOfDaySalesSummary)).Append("</p>");
+        html.Append("<p>").Append(WebUtility.HtmlEncode(EndOfDayCashSummary)).Append("</p>");
+        html.Append("<p>").Append(WebUtility.HtmlEncode(EndOfDayBalanceSummary)).Append("</p>");
+        html.Append("<h2>").Append(WebUtility.HtmlEncode(Loc.Get("Reports.PaymentMethods"))).Append("</h2><table><tr><th>")
+            .Append(WebUtility.HtmlEncode(Loc.Get("Reports.Method"))).Append("</th><th>")
+            .Append(WebUtility.HtmlEncode(Loc.Get("Reports.MoneyIn"))).Append("</th><th>")
+            .Append(WebUtility.HtmlEncode(Loc.Get("Reports.MoneyOut"))).Append("</th><th>")
+            .Append(WebUtility.HtmlEncode(Loc.Get("Reports.Net"))).Append("</th></tr>");
+        foreach (var row in EndOfDayPaymentMethods)
+        {
+            html.Append("<tr><td>").Append(WebUtility.HtmlEncode(row.MethodName))
+                .Append("</td><td>").Append(WebUtility.HtmlEncode(row.MoneyInText))
+                .Append("</td><td>").Append(WebUtility.HtmlEncode(row.MoneyOutText))
+                .Append("</td><td>").Append(WebUtility.HtmlEncode(row.NetText))
+                .Append("</td></tr>");
+        }
+        html.Append("</table><h2>").Append(WebUtility.HtmlEncode(Loc.Get("Reports.EndOfDayExpenses"))).Append("</h2><table><tr><th>")
+            .Append(WebUtility.HtmlEncode(Loc.Get("Reports.Document"))).Append("</th><th>")
+            .Append(WebUtility.HtmlEncode(Loc.Get("Reports.Category"))).Append("</th><th>")
+            .Append(WebUtility.HtmlEncode(Loc.Get("Reports.Method"))).Append("</th><th>")
+            .Append(WebUtility.HtmlEncode(Loc.Get("Reports.Description"))).Append("</th><th>")
+            .Append(WebUtility.HtmlEncode(Loc.Get("Common.Amount"))).Append("</th></tr>");
+        foreach (var row in EndOfDayExpenses)
+        {
+            html.Append("<tr><td>").Append(WebUtility.HtmlEncode(row.DocumentNumber))
+                .Append("</td><td>").Append(WebUtility.HtmlEncode(row.CategoryName))
+                .Append("</td><td>").Append(WebUtility.HtmlEncode(row.MethodName))
+                .Append("</td><td>").Append(WebUtility.HtmlEncode(row.Description))
+                .Append("</td><td>").Append(WebUtility.HtmlEncode(row.AmountText))
+                .Append("</td></tr>");
+        }
+        html.Append("</table></body></html>");
+        await File.WriteAllTextAsync(path, html.ToString(), Encoding.UTF8);
+        ShowStatusKey("Reports.Exported", path);
+    });
+
+    protected override void OnLanguageChanged()
+    {
+        if (_statement is not null)
+        {
+            ApplyStatement(_statement);
+        }
+
+        if (_endOfDay is not null)
+        {
+            ApplyEndOfDay(_endOfDay);
+        }
+
+        Project();
+    }
+
+    private bool TryParseStatementDates(out DateOnly from, out DateOnly to)
+    {
+        from = default;
+        to = default;
+        if (!DateOnly.TryParseExact(StatementFromDateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out from)
+            || !DateOnly.TryParseExact(StatementToDateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out to))
+        {
+            ShowErrorKey("Validation.DateInvalid");
+            return false;
+        }
+
+        return true;
+    }
+
+    private void ApplyStatement(PartyStatementDto statement)
+    {
+        _statement = statement;
+        HasStatement = true;
+        StatementTitle = $"{Loc.GetOrRaw("PartyType." + statement.PartyType, statement.PartyType)} · {statement.Name} ({statement.Code}) · {statement.FromDate} — {statement.ToDate}";
+        StatementOpening = Formatters.Money(statement.OpeningBalancePaisa);
+        StatementClosing = Formatters.Money(statement.ClosingBalancePaisa);
+        StatementLines.Clear();
+        foreach (var line in statement.Lines)
+        {
+            var document = string.Join(" ", new[] { line.DocumentType, line.DocumentNumber }
+                .Where(value => !string.IsNullOrWhiteSpace(value)));
+            StatementLines.Add(new StatementLineRow(
+                Formatters.DateTime(line.OccurredAtUtc),
+                Loc.GetOrRaw("Ledger." + line.EntryType, line.EntryType),
+                document,
+                line.Description ?? string.Empty,
+                Formatters.Money(line.DebitPaisa),
+                Formatters.Money(line.CreditPaisa),
+                Formatters.Money(line.BalancePaisa)));
+        }
+    }
+
+    private void ApplyEndOfDay(EndOfDayReportDto report)
+    {
+        _endOfDay = report;
+        HasEndOfDay = true;
+        EndOfDayDateText = report.BusinessDate;
+        EndOfDayTitle = $"{report.StoreName} · {report.BranchName} · {report.BusinessDate} · {report.GeneratedBy}";
+        EndOfDaySalesSummary = string.Join(" · ", new[]
+        {
+            $"{Loc.Get("Reports.TotalSales")}: {Formatters.Money(report.SalesPaisa)}",
+            $"{Loc.Get("Reports.TotalReturns")}: {Formatters.Money(report.ReturnsPaisa)}",
+            $"{Loc.Get("Reports.TotalExpenses")}: {Formatters.Money(report.ExpensesPaisa)}",
+            $"{Loc.Get("Reports.NetProfit")}: {Formatters.Money(report.NetProfitPaisa)}"
+        });
+        EndOfDayCashSummary = string.Join(" · ", new[]
+        {
+            $"{Loc.Get("Cash.OpeningFloat")}: {Formatters.Money(report.OpeningFloatPaisa)}",
+            $"{Loc.Get("Reports.CashIn")}: {Formatters.Money(report.CashInPaisa)}",
+            $"{Loc.Get("Reports.CashOut")}: {Formatters.Money(report.CashOutPaisa)}",
+            $"{Loc.Get("Reports.ExpectedCash")}: {Formatters.Money(report.ExpectedCashPaisa)}"
+        });
+        EndOfDayBalanceSummary = string.Join(" · ", new[]
+        {
+            $"{Loc.Get("Reports.Receivables")}: {Formatters.Money(report.ReceivablesPaisa)}",
+            $"{Loc.Get("Reports.Payables")}: {Formatters.Money(report.PayablesPaisa)}",
+            $"{Loc.Get("Reports.InventoryValue")}: {Formatters.Money(report.InventoryValuePaisa)}",
+            $"{Loc.Get("Reports.LowStockCount")}: {report.LowStockCount}"
+        });
+        EndOfDayPaymentMethods.Clear();
+        foreach (var item in report.PaymentMethods)
+        {
+            EndOfDayPaymentMethods.Add(new PaymentMethodRow(
+                item.MethodName,
+                Formatters.Money(item.MoneyInPaisa),
+                Formatters.Money(item.MoneyOutPaisa),
+                Formatters.Money(item.NetPaisa)));
+        }
+        EndOfDayExpenses.Clear();
+        foreach (var item in report.Expenses)
+        {
+            EndOfDayExpenses.Add(new EndOfDayExpenseRow(
+                item.DocumentNumber,
+                item.CategoryName,
+                item.PaymentMethodName,
+                item.Description,
+                Formatters.Money(item.AmountPaisa)));
+        }
+        EndOfDayLowStock.Clear();
+        foreach (var item in report.LowStockItems)
+        {
+            EndOfDayLowStock.Add(new EndOfDayLowStockRow(
+                item.Name,
+                item.Sku,
+                Formatters.QuantityWithUnit(item.StockQuantityMilli, item.UnitName),
+                Formatters.QuantityWithUnit(item.ReorderLevelMilli, item.UnitName)));
+        }
     }
 
     private void Project()

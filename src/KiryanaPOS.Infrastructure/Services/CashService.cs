@@ -329,10 +329,18 @@ public sealed class CashService : ICashService
             await PostingSupport.EnsureCashAvailableAsync(_db, cashSession, request.AmountPaisa, cancellationToken);
         }
 
-        var periodId = await PostingSupport.EnsureOpenPeriodAsync(_db, context.Store.Id, context.BusinessDate, cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        var deviceId = await PostingSupport.ResolveDeviceRegistrationIdAsync(_db, context, request.DeviceRegistrationId, cancellationToken);
+        if (deviceId is not null)
+        {
+            _db.CurrentDeviceRegistrationId = deviceId;
+        }
+
+        var expenseDate = PostingSupport.ResolveEntryTimestamp(request.ExpenseDateUtc, now);
+        var expenseBusinessDate = BusinessTime.ToBusinessDate(expenseDate, context.Store.TimeZoneId);
+        var periodId = await PostingSupport.EnsureOpenPeriodAsync(_db, context.Store.Id, expenseBusinessDate, cancellationToken);
         var expenseNumber = await PostingSupport.ReserveNumberAsync(_db, _allocator, context, DocumentType.Expense, cancellationToken);
         var journalNumber = await PostingSupport.ReserveNumberAsync(_db, _allocator, context, DocumentType.JournalEntry, cancellationToken);
-        var now = DateTimeOffset.UtcNow;
 
         var expense = new Expense
         {
@@ -342,7 +350,7 @@ public sealed class CashService : ICashService
             ExpenseCategoryId = category.Id,
             PaymentMethodId = method.Id,
             CashSessionId = cashSession?.Id,
-            ExpenseDateUtc = now,
+            ExpenseDateUtc = expenseDate,
             PayeeName = Clean(request.PayeeName),
             ReferenceNumber = reference,
             Description = description,
@@ -366,7 +374,8 @@ public sealed class CashService : ICashService
             [
                 new JournalDraftLine(category.ExpenseAccountId, request.AmountPaisa, 0, Description: description),
                 new JournalDraftLine(method.AccountId, 0, request.AmountPaisa, Description: $"{method.Name} paid")
-            ]);
+            ],
+            postingDate: expenseBusinessDate);
 
         if (method.IsCashDrawer && cashSession is not null)
         {
@@ -379,7 +388,7 @@ public sealed class CashService : ICashService
                 TransactionType = CashTransactionType.ExpensePayment,
                 Direction = CashFlowDirection.Out,
                 AmountPaisa = request.AmountPaisa,
-                OccurredAtUtc = now,
+                OccurredAtUtc = expenseDate,
                 SourceDocumentType = DocumentType.Expense,
                 SourceDocumentId = expense.Id,
                 SourceDocumentNumber = expenseNumber,
@@ -390,6 +399,14 @@ public sealed class CashService : ICashService
             });
         }
 
+        await NotificationSupport.CreateExpenseAlertAsync(
+            _db,
+            context,
+            expense,
+            category.Name,
+            method.Name,
+            now,
+            cancellationToken);
         PostingSupport.AddAudit(_db, context, "expense.post", nameof(Expense), expense.Id, $"{expenseNumber}: {request.AmountPaisa} paisa");
         await _db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

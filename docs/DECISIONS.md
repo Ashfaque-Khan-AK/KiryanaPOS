@@ -23,16 +23,16 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 | 017 | Sales/purchase settlement model: Paid + AdvanceApplied + Credit | Accepted & implemented in schema and workflows |
 | 018 | One unified Payments table plus CashTransactions for cash methods | Accepted & implemented |
 | 019 | Historical document snapshots and configurable localized resources | Accepted & implemented: snapshots populated in workflows; receipt templates and durable print jobs, product translations and localized-resource override administration implemented |
-| 020 | Integer basis-point tax and rounding rules | Working defaults implemented (tax-exclusive sales; purchase tax capitalized; per-line tax); final tax model open |
+| 020 | Integer basis-point tax and rounding rules | Approved demo defaults implemented (tax-exclusive sales at current configured rates; purchase tax capitalized; per-line tax); final production tax model open |
 | 021 | Decimal-free weighted-average cost with purchase-return variance | Accepted & implemented in schema/math/workflow; final variance/refund policy needs accountant sign-off |
 | 022 | Dependency licence gate: MIT/Apache-2.0/BSD only, no paid controls | Accepted & verified |
 | 023 | Serilog + ProblemDetails + Swagger in Development | Accepted & implemented |
-| 024 | Embedded JSON localization catalogs (en/ur/sd), RTL support | Accepted & implemented with store overrides, product translations and bundled OFL Noto fonts; manual target-hardware shaping acceptance open |
+| 024 | Embedded JSON localization catalogs (en/ur/sd), RTL support | Accepted & implemented with 775-key catalogs, store overrides, product/category/payment-method translations and bundled OFL Noto fonts; manual target-hardware shaping acceptance open |
 | 025 | API startup applies migrations by default; single host deployment | Accepted & implemented |
 | 026 | Legacy NuGet package choices: Avalonia, Serilog, xUnit | Decided; review triggers noted |
 | 027 | Password hashing and local bearer-session authentication | Accepted & implemented; LAN transport remains open |
-| 028 | Tax scope, inclusive/exclusive pricing and tax accounts | Open |
-| 029 | Chart-of-accounts codes and variance/cash-over-short classification | Seeded working defaults; accountant sign-off open |
+| 028 | Tax scope, inclusive/exclusive pricing and tax accounts | Approved demo default: tax-exclusive/current configured rates; production accountant sign-off open |
+| 029 | Chart-of-accounts codes and variance/cash-over-short classification | Seeded `4300`/`5200` demo defaults approved; production accountant sign-off open |
 | 030 | Backup/restore automation and encryption at rest | Accepted & implemented: verified manual/scheduled backups, retention, optional AES-256-GCM encryption, pre-restore protection and matching product-image media archive; target-hardware restore drill still release acceptance |
 | 031 | Receipt template JSON format and print transports | Accepted & implemented for HTML/JSON placeholder templates and durable print jobs; physical printer/spooler transport remains environment acceptance |
 | 032 | Sync architecture and PostgreSQL migration strategy | Future/deferred |
@@ -47,11 +47,13 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 | 041 | Local device registration and durable in-app notification logs | Accepted & implemented (local attribution only; external channels rejected; LAN trust enforcement still open) |
 | 042 | Stock/slow-moving/expiry reports | Accepted & implemented in API, desktop and CSV export |
 | 043 | Transfer cancellation and partial receipt | Accepted & implemented over existing schema (`TransferStatus.Partial`, derived receipts, proportional cost, source restore) |
-| 044 | Effective-dated price history and product translations | Accepted & implemented using `ProductPrices`/`ProductTranslations`; price-type enforcement thresholds remain open |
+| 044 | Effective-dated price history and product translations | Accepted & implemented using `ProductPrices`/`ProductTranslations`; minimum-sale enforcement added under ADR-050, `Wholesale` reference-only for demo |
 | 045 | Local product image storage and validation | Accepted & implemented using `ProductImages` plus local `media/` files (JPEG/PNG/WebP, 2 MB, SHA-256, single primary) |
 | 046 | Store localization overrides and bundled fonts | Accepted & implemented using `LocalizedResources` and OFL Noto variable fonts; manual shaping acceptance pending |
-| 047 | Desktop POS unit-price override | Accepted & implemented over existing sale-line override and `sales.price.override`; minimum-sale enforcement policy open |
+| 047 | Desktop POS unit-price override | Accepted & implemented over existing sale-line override and `sales.price.override`; minimum-sale check enforced in ADR-050 |
 | 048 | Backup media archive sidecar | Accepted & implemented: matching `.media` ZIP sidecar (encrypted when configured), retained/deleted with backup, validated/extracted and swapped on restore over existing schema |
+| 049 | Approved single-PC demo policy defaults | Accepted for client demonstration; production sign-off items listed in open-decision summary |
+| 050 | Deferred workflow closure with existing schema plus additive consistency triggers | Accepted & implemented: translations, notifications, backdating/open-period enforcement, device linkage, statements/EOD, finance admin, 15 consistency triggers |
 
 ---
 
@@ -143,7 +145,7 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 ### ADR-013: Immutable posted records enforced by ORM and triggers
 
-**Decision:** Append-only tables (`StockMovements`, customer/supplier ledgers, `JournalLines`, `AuditLogs`, `CashTransactions`, all sale/purchase/return item tables) have `BEFORE UPDATE`/`BEFORE DELETE` triggers raising ABORT. Headers (`Sales`, `SaleReturns`, `Purchases`, `PurchaseReturns`, `Payments`, `Expenses`, `JournalEntries`) and `StockBalances` have delete-block triggers; draft-only headers (`StockAdjustments`, `StockCounts`, `StockTransfers`) block deletion once not Draft. EF `SaveChanges` also rejects deletes of protected types. 31 triggers total.
+**Decision:** Append-only tables (`StockMovements`, customer/supplier ledgers, `JournalLines`, `AuditLogs`, `CashTransactions`, all sale/purchase/return item tables) have `BEFORE UPDATE`/`BEFORE DELETE` triggers raising ABORT. Headers (`Sales`, `SaleReturns`, `Purchases`, `PurchaseReturns`, `Payments`, `Expenses`, `JournalEntries`) and `StockBalances` have delete-block triggers; draft-only headers (`StockAdjustments`, `StockCounts`, `StockTransfers`) block deletion once not Draft. EF `SaveChanges` also rejects deletes of protected types. The initial 31 triggers are extended by 15 additive triggers in ADR-050 for posted financial fields, reversed-state finality and non-negative stock/batch quantities, for 46 total.
 
 **Consequences:** Direct SQL cannot rewrite ledger history. Header status updates (e.g. posting/reversal flags) remain possible by design; application rules forbid editing economic fields. Corrections use linked opposite entries (unique filtered reversal indexes).
 
@@ -181,7 +183,7 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 **Decision:** Transaction lines store product name, unit name, barcode, conversion factors, price/cost, tax rate and amounts at time of posting; documents store document numbers and optional document-number snapshots in downstream rows (`StockMovements`, ledgers, `CashTransactions`, `PrintJobs`). `ReceiptTemplates.TemplateBody` stores either an HTML body or JSON `{"body":"..."}` with `{{Placeholder}}` tokens, keyed by language and document type; `PrintJobs` stores the fully rendered HTML payload, status/attempt history, copies, printer name and optional trusted-device link. `ProductTranslations` holds active-language product names/display fallback and `LocalizedResources` holds store-defined override rows administered through settings and loaded after sign-in.
 
-**Consequences:** Reprints and history remain accurate after master edits; implemented workflow lines populate product/unit price/cost/tax snapshots and documents store readable numbers. Desktop text uses embedded catalogs plus active store overrides; receipt templates/durable print rendering, translations and override administration are implemented, while physical print transport, category/payment-name translation mechanics and target-hardware acceptance remain deferred/open.
+**Consequences:** Reprints and history remain accurate after master edits; implemented workflow lines populate product/unit price/cost/tax snapshots and documents store readable numbers. Desktop text uses embedded catalogs plus active store overrides; receipt templates/durable print rendering, translations (including category/payment-method names via ADR-049/050) and override administration are implemented, while physical print transport and target-hardware acceptance remain deferred/open.
 
 ### ADR-020: Integer basis-point tax and rounding **[partially open]**
 
@@ -209,7 +211,7 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 ### ADR-024: Localization catalogs and RTL
 
-**Decision:** Embedded JSON catalogs per language in Desktop (`en`, `ur`, `sd`; 723 keys each with key/placeholder parity and referenced-key validation), loaded by `LocalizationService`/`LocalizationManager` through `LocalizedText`; XAML labels/placeholders use localization (shell brand `K`/`KiryanaPOS` remains a brand identifier). Language switch updates all bound text and sets `FlowDirection` RTL for `ur`/`sd`, LTR for `en` while preserving loaded page data. Server machine error codes are mapped to localized `Error.*` keys. Database seeds corresponding `Languages` rows and provides translation/override tables; receipts and print jobs capture language.
+**Decision:** Embedded JSON catalogs per language in Desktop (`en`, `ur`, `sd`; 775 keys each with key/placeholder parity and referenced-key validation), loaded by `LocalizationService`/`LocalizationManager` through `LocalizedText`; XAML labels/placeholders use localization (shell brand `K`/`KiryanaPOS` remains a brand identifier). Language switch updates all bound text and sets `FlowDirection` RTL for `ur`/`sd`, LTR for `en` while preserving loaded page data. Server machine error codes are mapped to localized `Error.*` keys. Database seeds corresponding `Languages` rows and provides translation/override tables; receipts and print jobs capture language.
 
 **Consequences:** Adding a UI language requires a catalog and `LanguageOption`; store-custom text uses active `LocalizedResources` overrides with requested-language override -> requested catalog -> default-language override -> default catalog precedence. Full resource coverage for implemented screens is enforced by catalog validation; future screens/receipts must maintain parity. Bundled OFL Noto Nastaliq Urdu and Noto Naskh Arabic fonts are embedded; manual shaping acceptance on target hardware remains pending.
 
@@ -279,7 +281,7 @@ Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUID
 
 ### ADR-036: Desktop shell caching, refresh, connection banner and localization
 
-**Decision:** `MainWindowViewModel` creates and caches page viewmodels for the application lifetime so in-progress POS cart state survives navigation. Each page `LoadAsync()` refreshes data when navigated to. `PageViewModel` exposes `DataChanged`/`NotifyDataChanged()`; pages invoke it after postings (POS sale, sale return, purchase/purchase return/reversal, inventory adjustment/count/transfer, party save/payment/reversal, cash expense/reversal, settings/backup) and the shell refreshes bootstrap/store/business-date/drawer info after navigation and after page postings. `ApiClient` uses `HttpClient` with base URL `http://127.0.0.1:5187` or `KIRYANA_API_URL`; timeout and unreachable responses are distinguished; ProblemDetails `code` values map to `Error.*` catalog keys. When the API is unreachable, the shell shows a retryable banner and pages show localized errors. Desktop uses embedded `en`/`ur`/`sd` catalogs (723 keys, parity and referenced-key validation), `LocalizedText` markup, runtime language switching preserving loaded data and `FlowDirection` LTR/RTL. Money parsing/formatting uses integer-safe `Formatters`.
+**Decision:** `MainWindowViewModel` creates and caches page viewmodels for the application lifetime so in-progress POS cart state survives navigation. Each page `LoadAsync()` refreshes data when navigated to. `PageViewModel` exposes `DataChanged`/`NotifyDataChanged()`; pages invoke it after postings (POS sale, sale return, purchase/purchase return/reversal, inventory adjustment/count/transfer, party save/payment/reversal, cash expense/reversal, settings/backup) and the shell refreshes bootstrap/store/business-date/drawer info after navigation and after page postings. `ApiClient` uses `HttpClient` with base URL `http://127.0.0.1:5187` or `KIRYANA_API_URL`; timeout and unreachable responses are distinguished; ProblemDetails `code` values map to `Error.*` catalog keys. When the API is unreachable, the shell shows a retryable banner and pages show localized errors. Desktop uses embedded `en`/`ur`/`sd` catalogs (775 keys, parity and referenced-key validation), `LocalizedText` markup, runtime language switching preserving loaded data and `FlowDirection` LTR/RTL. Money parsing/formatting uses integer-safe `Formatters`.
 
 **Consequences:** Navigation is fast and cart state is retained; screens must refresh on load and raise `DataChanged` after mutations to keep shell indicators current. The connection banner supports manual Retry; there is no background polling yet. New UI text must be added to all three catalogs.
 
@@ -327,7 +329,7 @@ Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUID
 
 ### ADR-041: Device registration and notification logs **[ACCEPTED & IMPLEMENTED, LOCAL SCOPE]**
 
-**Decision:** Devices are registered through `settings.manage` by normalized uppercase code, upserting an existing active code; active fingerprint conflicts are rejected (`device_fingerprint_conflict`), device types are restricted (`device_type_invalid`), and revocation marks inactive/revoked with timestamp rather than deleting. Devices may be linked to print jobs when active and trusted. Notification logs are durable in-app records only; `InApp` is accepted, `Email`/`Sms` are rejected with `notification_channel_unsupported`, creation requires `settings.manage`, and listing/unread filter/mark-read are scoped to the authenticated recipient under `auth.session`. Both append audit entries.
+**Decision:** Devices are registered through `settings.manage` by normalized uppercase code, upserting an existing active code; active fingerprint conflicts are rejected (`device_fingerprint_conflict`), device types are restricted (`device_type_invalid`), and revocation marks inactive/revoked with timestamp rather than deleting. Devices may be linked to print jobs when active and trusted. Notification logs are durable in-app records only; `InApp` is accepted, `Email`/`Sms` are rejected with `notification_channel_unsupported`, creation requires `settings.manage`, and listing/unread filter/mark-read are scoped to the authenticated recipient under `auth.session`. Both append audit entries. ADR-050 extends this with automatic Owner notifications (`LOW_STOCK` deduped unread per owner/branch/product and `EXPENSE_RECORDED`), validated device header attribution and optional sale/held-bill device links.
 
 **Consequences:** Local device attribution and in-app alerts are usable without external services. Device registration is not network trust enforcement; LAN device-trust/TLS remains SEC-04.
 
@@ -345,7 +347,7 @@ Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUID
 
 ### ADR-044: Effective-dated price history and product translations **[ACCEPTED & IMPLEMENTED]**
 
-**Decision:** Price endpoints store `Retail`, `Wholesale`, `MinimumSale` and `PurchaseReference` in existing `ProductPrices`; saving a price closes the prior active same-type row with `EffectiveToUtc`/`IsActive=false` and never edits historical amounts. Product save accepts configured-language translations in `ProductTranslations`; blank translated names delete that translation on update, and desktop display/search uses active-language translations with `Product.Name` fallback. `Wholesale`/`MinimumSale`/`PurchaseReference` are currently reference/admin values; minimum-sale/wholesale threshold enforcement remains open.
+**Decision:** Price endpoints store `Retail`, `Wholesale`, `MinimumSale` and `PurchaseReference` in existing `ProductPrices`; saving a price closes the prior active same-type row with `EffectiveToUtc`/`IsActive=false` and never edits historical amounts. Product save accepts configured-language translations in `ProductTranslations`; blank translated names delete that translation on update, and desktop display/search uses active-language translations with `Product.Name` fallback. Sales resolve effective pricing at the requested sale timestamp (or now), enforce active `MinimumSale` with `sales.price.override` per ADR-050, and keep `Wholesale` reference-only for the approved demo policy.
 
 **Consequences:** Historical reporting and sale price snapshots remain stable. Automated coverage verifies price history closure and translation validation/fallback/deletion.
 
@@ -363,9 +365,9 @@ Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUID
 
 ### ADR-047: Desktop POS unit-price override **[ACCEPTED & IMPLEMENTED; POLICY OPEN]**
 
-**Decision:** POS exposes per-line unit-price override input/state using the existing sale-line `UnitPricePaisa` request and server `sales.price.override` permission. Desktop parses integer-safe money input, resets to catalog price, flags invalid input and sends the override only when explicitly enabled. Server currently stores the supplied positive override without clamping to `MinimumSale`.
+**Decision:** POS exposes per-line unit-price override input/state using the existing sale-line `UnitPricePaisa` request and server `sales.price.override` permission. Desktop parses integer-safe money input, resets to catalog price, flags invalid input and sends the override only when explicitly enabled. Server stores the supplied positive override but rejects a line below the active `MinimumSale` for callers without `sales.price.override` (`minimum_price_override_required`), per ADR-050.
 
-**Consequences:** Authorized operators can override prices on sales/held bills with localized errors. `DesktopPresentationTests` covers parsing/reset/invalid flags; exact minimum-sale/wholesale enforcement and override reason policy remain open in ADR-044/020.
+**Consequences:** Authorized operators can override prices on sales/held bills with localized errors. `DesktopPresentationTests` covers parsing/reset/invalid flags; exact minimum-sale/wholesale enforcement is verified in integration tests under the approved demo policy, and override-reason capture remains a future enhancement.
 
 ### ADR-048: Backup media archive sidecar **[ACCEPTED & IMPLEMENTED]**
 
@@ -373,14 +375,31 @@ Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUID
 
 **Consequences:** Product-image bytes survive database backup/restore and machine moves without bloating SQLite; database and sidecar must be copied together. `BackupEncryptionAndPrintTests.Encrypted_backup_and_restore_preserves_product_image_media_files` verifies encrypted sidecar creation, deletion of the live media file, restore replacement of the tree and content-hash retrieval. Target-hardware restore drills remain release acceptance (O-07).
 
-## Open decisions summary (must be closed before or during the next milestone)
+### ADR-049: Approved single-PC demo policy defaults **[ACCEPTED & IMPLEMENTED FOR DEMO]**
 
-1. Final tax model and rates (inclusive vs exclusive, recoverable purchase tax, invoice-discount taxable base) and minimum-sale/wholesale price enforcement thresholds (ADR-020/028/044). Owner: product owner/accountant.
-2. Final chart-of-accounts codes and variance/cash-short classification; working defaults `4300`/`5200` are seeded (ADR-029). Owner: accountant.
-3. Purchase-return final variance classification (negotiated credits are implemented; final accounting sign-off remains) (BUSINESS_RULES 8; ADR-021/038). Owner: product owner/accountant.
-4. LAN binding, TLS trust, device trust enforcement and host hardening before any non-loopback API binding (ADR-005). Owner: technical lead/deployment.
+**Decision:** For the client demonstration the product owner authorized these defaults over the existing architecture: single-PC loopback deployment; tax-exclusive pricing using current configured product tax rates and capitalized non-recoverable purchase tax; seeded working account classifications `4300` Purchase Price Variance and `5200` Cash Over/Short; store-wide customer credit-limit enforcement; no negative stock; backdated postings allowed only within an existing open fiscal period covering the effective business date (without auto-creating periods); minimum-sale below-price enforcement requiring `sales.price.override` with `Wholesale` as reference-only; and no secure-LAN or cloud rollout unless explicitly requested.
+
+**Consequences:** Demo workflows and tests can treat these defaults as settled policy. They are not production accounting/security sign-off; the open items at the end of this document remain future decisions, and secure LAN/cloud scope is unchanged.
+
+### ADR-050: Deferred workflow closure over existing schema plus consistency triggers **[ACCEPTED & IMPLEMENTED]**
+
+**Decision:** Under ADR-049, the remaining software batch reuses existing entities/tables:
+- Category and payment-method name translations are stored in existing `LocalizedResources` namespaces `CategoryName`/`PaymentMethodName` (resource key = entity GUID `D` format, lowercase language code) with before/after audit JSON. Bootstrap returns active translations; desktop applies current-language display and Settings preloads existing translations when a lookup/language is selected.
+- Low-stock and expense notifications are written as `InApp`/`Sent` rows in existing `NotificationLogs` for active Owner-role users; low-stock alerts dedupe unread notifications per owner/branch/product (`LOW_STOCK`), while expense alerts use `EXPENSE_RECORDED`.
+- Sales/held-bill/expense requests accept optional timestamps and `DeviceRegistrationId`; posting resolves requested timestamps (no future date), checks an existing open period covering the resulting business date (`period_not_open`; `EnsureOpenPeriodAsync` no longer auto-creates periods), resolves sale prices at the requested sale timestamp, and validates explicit device ids. Shared `PosRequestContextMiddleware` propagates correlation, HTTP/IP and validated optional `X-Device-Registration-Id`; invalid/stale headers are ignored for attribution. Desktop persists a per-user device id under `%LOCALAPPDATA%\KiryanaPOS\device-registration.txt` and sends the header; device registration/revocation auto-selects/clears the local machine device.
+- Customer/supplier statements and detailed end-of-day reports query existing ledger/journal/cash/stock tables. Statements recompute chronological running balances; EOD selects the latest cash session overlapping the business date and computes expected cash through the end of that date. Desktop writes printable self-contained HTML under `MyDocuments\KiryanaPOS\Statements` or `EndOfDay` with matching `lang`/`dir` attributes.
+- Finance administration (`finance.manage`) manages accounts/hierarchy and fiscal-period lifecycle (system-account protection, cycle rejection, duplicate code rejection, in-use deactivation guard, non-overlapping periods, closed-edit rejection with reopen, later-open-period close ordering, reopen-overlap rejection) with audit JSON.
+- Additive migration `20270101090000_AddConsistencyTriggers` adds 15 SQLite triggers (46 total) for posted financial-field immutability, reversed-state finality and non-negative stock/batch balances; the `Purchases` reverse trigger is intentionally omitted because reversing a purchase return reopens the original purchase. No entity/table/column changes are introduced.
+- Localization catalogs expand to 775 keys each; desktop Settings exposes translation/account/fiscal-period controls and Reports exposes statements/EOD/printable HTML.
+
+**Consequences:** All deferred software workflows are implemented without destructive schema changes or new tables and covered by `DeferredWorkflowTests`/`SecurityWorkflowTests`/schema tests. Hardware/UI/RTL/font/printer/separate-machine restore and secure LAN/cloud remain unverified or deferred as recorded in `KNOWN_ISSUES.md` and `IMPLEMENTATION_STATUS.md`.
+
+## Open decisions summary (production sign-off or explicitly deferred scope)
+
+1. Final production tax model/rates (inclusive vs exclusive, recoverable purchase tax, invoice-discount taxable base) and minimum-sale/wholesale policy beyond the approved demo default (ADR-020/028/029/044/049). Owner: product owner/accountant.
+2. Final production chart-of-accounts codes and variance/cash-short classification; approved demo uses seeded `4300`/`5200` (ADR-029/049). Owner: accountant.
+3. Purchase-return final variance classification (negotiated credits are implemented; production accounting sign-off remains) (BUSINESS_RULES 8; ADR-021/038). Owner: product owner/accountant.
+4. LAN binding, TLS trust, device trust enforcement and host hardening before any non-loopback API binding (ADR-005). Secure LAN is deferred unless explicitly approved. Owner: technical lead/deployment.
 5. Target-hardware restore drill for scheduled/encrypted backups including media archive sidecars, printer/spooler output and packaged Urdu/Sindhi font shaping verification (ADR-030/031/046/048). Owner: technical lead/deployment.
-6. Category/payment-method entity-name translation mechanism beyond product translations and resource overrides (ADR-024/044/046). Owner: UI lead.
-7. Per-branch vs store-wide credit-limit checks, backdated ledger entry policy, and whether negative-stock authorization should ever be offered. Owner: product owner/accountant.
-8. Cloud sync/conflict policy and PostgreSQL migration strategy (ADR-032). Owner: product owner/technical lead.
-9. Low-stock/expense notification automation, per-sale/held-bill device linkages, printable customer/supplier statements/end-of-day detail and account/fiscal-period administration. Owner: product owner.
+6. Per-branch vs store-wide credit-limit checks (demo default store-wide), backdated posting policy beyond the current open period (demo default only inside current existing open period), and whether negative-stock authorization should ever be offered (demo default none). Owner: product owner/accountant.
+7. Cloud sync/conflict policy and PostgreSQL migration strategy (ADR-032). Deferred unless explicitly requested. Owner: product owner/technical lead.

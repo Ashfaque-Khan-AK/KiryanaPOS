@@ -159,7 +159,8 @@ public sealed class SalesService : ISalesService
             sale.Notes,
             soldBy?.FullName ?? string.Empty,
             itemDtos,
-            paymentDtos);
+            paymentDtos,
+            sale.DeviceRegistrationId);
     }
 
     public async Task<SaleDetailDto> CreateSaleAsync(CreateSaleRequest request, CancellationToken cancellationToken = default)
@@ -183,6 +184,7 @@ public sealed class SalesService : ISalesService
 
         await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
         var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var now = DateTimeOffset.UtcNow;
         HeldSale? resumedHold = null;
         if (_db.CurrentUserId is not null)
         {
@@ -222,7 +224,20 @@ public sealed class SalesService : ISalesService
                 Notes = request.Notes ?? resumedHold.Notes
             };
         }
-        var now = DateTimeOffset.UtcNow;
+
+        var deviceId = await PostingSupport.ResolveDeviceRegistrationIdAsync(
+            _db,
+            context,
+            request.DeviceRegistrationId ?? resumedHold?.DeviceRegistrationId,
+            cancellationToken);
+        if (deviceId is not null)
+        {
+            _db.CurrentDeviceRegistrationId = deviceId;
+        }
+
+        var saleDate = PostingSupport.ResolveEntryTimestamp(request.SaleDateUtc, now);
+        var saleBusinessDate = BusinessTime.ToBusinessDate(saleDate, context.Store.TimeZoneId);
+        var periodId = await PostingSupport.EnsureOpenPeriodAsync(_db, context.Store.Id, saleBusinessDate, cancellationToken);
 
         Customer? customer = null;
         if (request.CustomerId is { } customerId)
@@ -232,7 +247,8 @@ public sealed class SalesService : ISalesService
                 cancellationToken) ?? throw AppException.Validation("customer_invalid", "Select an active customer.");
         }
 
-        var resolvedLines = await ResolveSaleLinesAsync(context, request, now, cancellationToken);
+        var resolvedLines = await ResolveSaleLinesAsync(context, request, saleDate, cancellationToken);
+        await EnforceMinimumPriceAsync(context, resolvedLines, cancellationToken);
         var calculation = SaleCalculator.Calculate(
             resolvedLines.Select(line => new SaleCalculationLine(
                 line.QuantityMilli,
@@ -331,6 +347,7 @@ public sealed class SalesService : ISalesService
         }
 
         var issuePlans = new List<IssuePlan>(resolvedLines.Count);
+        var lowStockCandidates = new List<(Product Product, long QuantityMilli, long ReorderLevelMilli)>();
         long cogsTotal = 0;
         foreach (var line in resolvedLines)
         {
@@ -369,12 +386,6 @@ public sealed class SalesService : ISalesService
         }
 
         var hasSaleJournal = calculation.GrandTotalPaisa > 0 || cogsTotal > 0;
-        Guid periodId = Guid.Empty;
-        if (hasSaleJournal || resolvedTenders.Count > 0)
-        {
-            periodId = await PostingSupport.EnsureOpenPeriodAsync(_db, context.Store.Id, context.BusinessDate, cancellationToken);
-        }
-
         var accounts = await PostingSupport.GetAccountIdsAsync(_db, context.Store.Id, cancellationToken);
         var saleNumber = await PostingSupport.ReserveNumberAsync(_db, _allocator, context, DocumentType.Sale, cancellationToken);
         var saleJournalNumber = hasSaleJournal
@@ -396,8 +407,9 @@ public sealed class SalesService : ISalesService
             DocumentNumber = saleNumber,
             CustomerId = customer?.Id,
             CashSessionId = cashSession?.Id,
+            DeviceRegistrationId = deviceId,
             SoldByUserId = context.Operator.Id,
-            SaleDateUtc = now,
+            SaleDateUtc = saleDate,
             Status = SaleStatus.Posted,
             SubtotalPaisa = calculation.SubtotalPaisa,
             LineDiscountTotalPaisa = calculation.LineDiscountTotalPaisa,
@@ -470,7 +482,7 @@ public sealed class SalesService : ISalesService
                         SourceDocumentId = sale.Id,
                         SourceDocumentNumber = saleNumber,
                         SourceLineId = item.Id,
-                        OccurredAtUtc = now,
+                        OccurredAtUtc = saleDate,
                         CreatedAtUtc = now,
                         CreatedByUserId = context.Operator.Id
                     });
@@ -504,7 +516,7 @@ public sealed class SalesService : ISalesService
                             SourceDocumentId = sale.Id,
                             SourceDocumentNumber = saleNumber,
                             SourceLineId = item.Id,
-                            OccurredAtUtc = now.AddTicks(allocationIndex),
+                            OccurredAtUtc = saleDate.AddTicks(allocationIndex),
                             CreatedAtUtc = now.AddTicks(allocationIndex),
                             CreatedByUserId = context.Operator.Id
                         });
@@ -514,8 +526,16 @@ public sealed class SalesService : ISalesService
                 balance.QuantityMilli = plan.BalanceAfterMilli;
                 balance.AverageCostMicroPaisa = plan.AverageAfterMicroPaisa;
                 balance.UpdatedAtUtc = now;
+                lowStockCandidates.Add((line.Product, balance.QuantityMilli, balance.ReorderLevelMilli));
             }
         }
+
+        await NotificationSupport.CreateLowStockAlertsAsync(
+            _db,
+            context,
+            lowStockCandidates,
+            now,
+            cancellationToken);
 
         JournalEntry? saleJournal = null;
         if (saleJournalNumber is not null)
@@ -572,7 +592,8 @@ public sealed class SalesService : ISalesService
                 sale.Id,
                 saleNumber,
                 $"Sale {saleNumber}",
-                journalLines);
+                journalLines,
+                postingDate: saleBusinessDate);
         }
 
         long customerRunningBalance = customer?.BalancePaisa ?? 0;
@@ -584,7 +605,7 @@ public sealed class SalesService : ISalesService
                 StoreId = context.Store.Id,
                 BranchId = context.Branch.Id,
                 CustomerId = customer.Id,
-                EntryDateUtc = now,
+                EntryDateUtc = saleDate,
                 EntryType = CustomerLedgerEntryType.CreditSale,
                 DebitPaisa = sale.GrandTotalPaisa,
                 CreditPaisa = 0,
@@ -616,7 +637,7 @@ public sealed class SalesService : ISalesService
                 PaymentMethodId = tender.Method.Id,
                 AmountPaisa = tender.Request.AmountPaisa,
                 TenderedAmountPaisa = isCash ? tender.Request.TenderedAmountPaisa ?? tender.Request.AmountPaisa : null,
-                PaidAtUtc = now,
+                PaidAtUtc = saleDate,
                 CashSessionId = isCash ? cashSession?.Id : null,
                 CustomerId = customer?.Id,
                 SaleId = sale.Id,
@@ -640,7 +661,8 @@ public sealed class SalesService : ISalesService
                 [
                     new JournalDraftLine(tender.Method.AccountId, tender.Request.AmountPaisa, 0, Description: $"{tender.Method.Name} received"),
                     new JournalDraftLine(accountsReceivableId, 0, tender.Request.AmountPaisa, CustomerId: customer?.Id, Description: "Sale receivable cleared")
-                ])!;
+                ],
+                postingDate: saleBusinessDate)!;
 
             if (customer is not null)
             {
@@ -650,7 +672,7 @@ public sealed class SalesService : ISalesService
                     StoreId = context.Store.Id,
                     BranchId = context.Branch.Id,
                     CustomerId = customer.Id,
-                    EntryDateUtc = now,
+                    EntryDateUtc = saleDate,
                     EntryType = CustomerLedgerEntryType.PaymentReceived,
                     DebitPaisa = 0,
                     CreditPaisa = tender.Request.AmountPaisa,
@@ -677,7 +699,7 @@ public sealed class SalesService : ISalesService
                     TransactionType = CashTransactionType.SaleReceipt,
                     Direction = CashFlowDirection.In,
                     AmountPaisa = tender.Request.AmountPaisa,
-                    OccurredAtUtc = now,
+                    OccurredAtUtc = saleDate,
                     SourceDocumentType = DocumentType.Sale,
                     SourceDocumentId = sale.Id,
                     SourceDocumentNumber = saleNumber,
@@ -730,7 +752,7 @@ public sealed class SalesService : ISalesService
             .ToDictionaryAsync(item => item.Id, item => item.Count, cancellationToken);
         return holds.Select(item => new HeldSaleListItemDto(item.Id, item.HoldNumber, item.HeldAtUtc, item.CustomerId,
             item.CustomerId is { } customerId ? customerNames.GetValueOrDefault(customerId) : null,
-            item.GrandTotalPaisa, item.Status.ToString(), counts.GetValueOrDefault(item.Id))).ToArray();
+            item.GrandTotalPaisa, item.Status.ToString(), counts.GetValueOrDefault(item.Id), item.DeviceRegistrationId)).ToArray();
     }
 
     public async Task<HeldSaleDetailDto> HoldSaleAsync(CreateHeldSaleRequest request, CancellationToken cancellationToken = default)
@@ -754,9 +776,16 @@ public sealed class SalesService : ISalesService
         if (request.CustomerId is { } customerId && !await _db.Customers.AnyAsync(item => item.Id == customerId
             && item.StoreId == context.Store.Id && !item.IsDeleted && item.IsActive, cancellationToken))
             throw AppException.Validation("customer_invalid", "Select an active customer.");
+        var deviceId = await PostingSupport.ResolveDeviceRegistrationIdAsync(_db, context, request.DeviceRegistrationId, cancellationToken);
+        if (deviceId is not null)
+        {
+            _db.CurrentDeviceRegistrationId = deviceId;
+        }
+
         var now = DateTimeOffset.UtcNow;
         var resolved = await ResolveSaleLinesAsync(context,
             new CreateSaleRequest(request.CustomerId, request.Items, request.InvoiceDiscountPaisa, [], request.Notes), now, cancellationToken);
+        await EnforceMinimumPriceAsync(context, resolved, cancellationToken);
         var calculation = SaleCalculator.Calculate(resolved.Select(line => new SaleCalculationLine(line.QuantityMilli,
             line.UnitPricePaisa, line.LineDiscountPaisa, line.Product.TaxRateBasisPoints)).ToList(), request.InvoiceDiscountPaisa);
         await EnforceDiscountLimitAsync(context.Operator, calculation, cancellationToken);
@@ -764,7 +793,8 @@ public sealed class SalesService : ISalesService
         {
             StoreId = context.Store.Id, BranchId = context.Branch.Id,
             HoldNumber = $"HOLD-{now:yyMMdd-HHmmss}-{Guid.NewGuid():N}"[..25].ToUpperInvariant(),
-            CustomerId = request.CustomerId, HeldByUserId = context.Operator.Id, HeldAtUtc = now,
+            CustomerId = request.CustomerId, DeviceRegistrationId = deviceId,
+            HeldByUserId = context.Operator.Id, HeldAtUtc = now,
             ExpiresAtUtc = now.AddDays(14), Status = HeldSaleStatus.Held,
             SubtotalPaisa = calculation.SubtotalPaisa,
             DiscountPaisa = checked(calculation.LineDiscountTotalPaisa + calculation.InvoiceDiscountPaisa),
@@ -847,7 +877,8 @@ public sealed class SalesService : ISalesService
             .ToListAsync(cancellationToken);
         var lineDiscount = items.Sum(item => item.LineDiscountPaisa);
         return new HeldSaleDetailDto(hold.Id, hold.HoldNumber, hold.CustomerId, hold.Notes,
-            Math.Max(0, hold.DiscountPaisa - lineDiscount), hold.GrandTotalPaisa, hold.Status.ToString(), hold.HeldAtUtc, items);
+            Math.Max(0, hold.DiscountPaisa - lineDiscount), hold.GrandTotalPaisa, hold.Status.ToString(), hold.HeldAtUtc, items,
+            hold.DeviceRegistrationId);
     }
 
     public async Task<SaleReturnResultDto> ReverseSaleAsync(Guid id, ReverseSaleRequest request, CancellationToken cancellationToken = default)
@@ -1604,13 +1635,18 @@ public sealed class SalesService : ISalesService
 
         var prices = await _db.ProductPrices
             .Where(price => productIds.Contains(price.ProductId)
-                            && price.PriceType == PriceType.Retail
+                            && (price.PriceType == PriceType.Retail || price.PriceType == PriceType.MinimumSale)
                             && price.IsActive
                             && price.EffectiveFromUtc <= now
                             && (price.EffectiveToUtc == null || price.EffectiveToUtc > now))
             .OrderByDescending(price => price.EffectiveFromUtc)
             .ToListAsync(cancellationToken);
         var priceByUnit = prices
+            .Where(price => price.PriceType == PriceType.Retail)
+            .GroupBy(price => price.ProductUnitId)
+            .ToDictionary(group => group.Key, group => group.First().AmountPaisa);
+        var minimumPriceByUnit = prices
+            .Where(price => price.PriceType == PriceType.MinimumSale)
             .GroupBy(price => price.ProductUnitId)
             .ToDictionary(group => group.Key, group => group.First().AmountPaisa);
 
@@ -1673,7 +1709,8 @@ public sealed class SalesService : ISalesService
                 line.QuantityMilli,
                 baseQuantity,
                 unitPrice,
-                line.LineDiscountPaisa));
+                line.LineDiscountPaisa,
+                minimumPriceByUnit.TryGetValue(productUnit.Id, out var minimumPrice) ? minimumPrice : null));
         }
 
         return resolved;
@@ -1694,6 +1731,28 @@ public sealed class SalesService : ISalesService
                 $"The cashier discount limit is {user.MaximumDiscountPercent}% of the pre-discount sale amount.");
     }
 
+    private async Task EnforceMinimumPriceAsync(
+        PostingContext context,
+        IReadOnlyList<ResolvedSaleLine> lines,
+        CancellationToken cancellationToken)
+    {
+        var belowMinimum = lines.FirstOrDefault(line =>
+            line.MinimumSalePaisa is { } minimum && minimum > 0 && line.UnitPricePaisa < minimum);
+        if (belowMinimum is null)
+        {
+            return;
+        }
+
+        if (_db.CurrentUserId is not null
+            && !await PostingPermissions.HasAsync(_db, context.Operator, "sales.price.override", cancellationToken))
+        {
+            throw new AppException(
+                "minimum_price_override_required",
+                $"{belowMinimum.Product.Name} cannot be sold below its minimum sale price without the price override permission.",
+                403);
+        }
+    }
+
     private sealed record ResolvedSaleLine(
         Product Product,
         ProductUnit ProductUnit,
@@ -1701,7 +1760,8 @@ public sealed class SalesService : ISalesService
         long QuantityMilli,
         long BaseQuantityMilli,
         long UnitPricePaisa,
-        long LineDiscountPaisa);
+        long LineDiscountPaisa,
+        long? MinimumSalePaisa);
 
     private sealed record ResolvedTender(
         TenderRequest Request,

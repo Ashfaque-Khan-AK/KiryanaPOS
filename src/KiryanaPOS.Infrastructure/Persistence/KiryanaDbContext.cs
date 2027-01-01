@@ -39,6 +39,17 @@ public sealed class KiryanaDbContext : DbContext
     /// <summary>Authenticated API actor for this request; null for internal jobs and tests.</summary>
     public Guid? CurrentUserId { get; set; }
 
+    /// <summary>Validated device context from the local API request, when supplied.</summary>
+    public Guid? CurrentDeviceRegistrationId { get; set; }
+
+    public Guid? CurrentCorrelationId { get; set; }
+
+    public string? CurrentHttpMethod { get; set; }
+
+    public string? CurrentPath { get; set; }
+
+    public string? CurrentIpAddress { get; set; }
+
     // Core
     public DbSet<Store> Stores => Set<Store>();
     public DbSet<Branch> Branches => Set<Branch>();

@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Net.Http.Headers;
 using KiryanaPOS.Contracts.Cash;
 using KiryanaPOS.Contracts.Catalog;
+using KiryanaPOS.Contracts.Common;
+using KiryanaPOS.Contracts.Finance;
 using KiryanaPOS.Contracts.Parties;
 using KiryanaPOS.Contracts.Printing;
 using KiryanaPOS.Contracts.Purchasing;
@@ -90,8 +92,29 @@ public sealed class ApiClient
     public Task ResetCashierPasswordAsync(Guid userId, ResetCashierPasswordRequest request, CancellationToken cancellationToken = default) =>
         SendNoContentAsync(HttpMethod.Post, $"api/auth/users/{userId}/reset-password", request, cancellationToken);
 
-    public Task<BootstrapDto> GetBootstrapAsync(CancellationToken cancellationToken = default) =>
-        SendAsync<BootstrapDto>(HttpMethod.Get, "api/bootstrap", null, cancellationToken);
+    public async Task<BootstrapDto> GetBootstrapAsync(CancellationToken cancellationToken = default)
+    {
+        var bootstrap = await SendAsync<BootstrapDto>(HttpMethod.Get, "api/bootstrap", null, cancellationToken);
+        return bootstrap with
+        {
+            Categories = bootstrap.Categories
+                .Select(item => item with { Name = LocalizeName(item.Name, item.Translations) })
+                .ToArray(),
+            PaymentMethods = bootstrap.PaymentMethods
+                .Select(item => item with { Name = LocalizeName(item.Name, item.Translations) })
+                .ToArray()
+        };
+    }
+
+    private static string LocalizeName(string fallback, IReadOnlyList<EntityTranslationDto>? translations)
+    {
+        var language = KiryanaPOS.Desktop.Localization.LocalizationManager.Instance.LanguageCode;
+        var match = translations?.FirstOrDefault(item =>
+            item.IsActive
+            && string.Equals(item.LanguageCode, language, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(item.Name));
+        return match?.Name ?? fallback;
+    }
 
     public Task<StoreSettingsDto> GetStoreSettingsAsync(CancellationToken cancellationToken = default) =>
         SendAsync<StoreSettingsDto>(HttpMethod.Get, "api/settings/store", null, cancellationToken);
@@ -139,6 +162,18 @@ public sealed class ApiClient
 
     public Task<CatalogLabelDto> SaveCategoryAsync(SaveCatalogLabelRequest request, CancellationToken cancellationToken = default) =>
         SendAsync<CatalogLabelDto>(HttpMethod.Post, "api/categories", request, cancellationToken);
+
+    public Task<IReadOnlyList<EntityTranslationDto>> GetCategoryTranslationsAsync(Guid categoryId, CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<EntityTranslationDto>>(HttpMethod.Get, $"api/categories/{categoryId}/translations", null, cancellationToken);
+
+    public Task<EntityTranslationDto> SaveCategoryTranslationAsync(Guid categoryId, SaveEntityTranslationRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<EntityTranslationDto>(HttpMethod.Post, $"api/categories/{categoryId}/translations", request, cancellationToken);
+
+    public Task<IReadOnlyList<EntityTranslationDto>> GetPaymentMethodTranslationsAsync(Guid paymentMethodId, CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<EntityTranslationDto>>(HttpMethod.Get, $"api/payment-methods/{paymentMethodId}/translations", null, cancellationToken);
+
+    public Task<EntityTranslationDto> SavePaymentMethodTranslationAsync(Guid paymentMethodId, SaveEntityTranslationRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<EntityTranslationDto>(HttpMethod.Post, $"api/payment-methods/{paymentMethodId}/translations", request, cancellationToken);
 
     public Task<IReadOnlyList<CatalogLabelDto>> GetBrandsAsync(CancellationToken cancellationToken = default) =>
         SendAsync<IReadOnlyList<CatalogLabelDto>>(HttpMethod.Get, "api/brands", null, cancellationToken);
@@ -346,14 +381,72 @@ public sealed class ApiClient
     public Task<InventoryBatchReportDto> GetExpiryReportAsync(int withinDays = 30, CancellationToken cancellationToken = default) =>
         SendAsync<InventoryBatchReportDto>(HttpMethod.Get, $"api/reports/expiry?withinDays={withinDays}", null, cancellationToken);
 
-    public Task<IReadOnlyList<DeviceRegistrationDto>> GetDevicesAsync(CancellationToken cancellationToken = default) =>
-        SendAsync<IReadOnlyList<DeviceRegistrationDto>>(HttpMethod.Get, "api/devices", null, cancellationToken);
+    public Task<PartyStatementDto> GetCustomerStatementAsync(Guid customerId, DateOnly fromDate, DateOnly toDate, CancellationToken cancellationToken = default) =>
+        SendAsync<PartyStatementDto>(HttpMethod.Get, $"api/reports/customers/{customerId}/statement?from={fromDate:yyyy-MM-dd}&to={toDate:yyyy-MM-dd}", null, cancellationToken);
 
-    public Task<DeviceRegistrationDto> RegisterDeviceAsync(RegisterDeviceRequest request, CancellationToken cancellationToken = default) =>
-        SendAsync<DeviceRegistrationDto>(HttpMethod.Post, "api/devices", request, cancellationToken);
+    public Task<PartyStatementDto> GetSupplierStatementAsync(Guid supplierId, DateOnly fromDate, DateOnly toDate, CancellationToken cancellationToken = default) =>
+        SendAsync<PartyStatementDto>(HttpMethod.Get, $"api/reports/suppliers/{supplierId}/statement?from={fromDate:yyyy-MM-dd}&to={toDate:yyyy-MM-dd}", null, cancellationToken);
 
-    public Task<DeviceRegistrationDto> RevokeDeviceAsync(Guid id, CancellationToken cancellationToken = default) =>
-        SendAsync<DeviceRegistrationDto>(HttpMethod.Post, $"api/devices/{id}/revoke", null, cancellationToken);
+    public Task<EndOfDayReportDto> GetEndOfDayReportAsync(DateOnly businessDate, CancellationToken cancellationToken = default) =>
+        SendAsync<EndOfDayReportDto>(HttpMethod.Get, $"api/reports/end-of-day?date={businessDate:yyyy-MM-dd}", null, cancellationToken);
+
+    public Task<IReadOnlyList<AccountDto>> GetAccountsAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<AccountDto>>(HttpMethod.Get, "api/finance/accounts", null, cancellationToken);
+
+    public Task<AccountDto> SaveAccountAsync(SaveAccountRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<AccountDto>(HttpMethod.Post, "api/finance/accounts", request, cancellationToken);
+
+    public Task<IReadOnlyList<FiscalPeriodDto>> GetFiscalPeriodsAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<FiscalPeriodDto>>(HttpMethod.Get, "api/finance/fiscal-periods", null, cancellationToken);
+
+    public Task<FiscalPeriodDto> SaveFiscalPeriodAsync(SaveFiscalPeriodRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<FiscalPeriodDto>(HttpMethod.Post, "api/finance/fiscal-periods", request, cancellationToken);
+
+    public Task<FiscalPeriodDto> CloseFiscalPeriodAsync(Guid id, CancellationToken cancellationToken = default) =>
+        SendAsync<FiscalPeriodDto>(HttpMethod.Post, $"api/finance/fiscal-periods/{id}/close", null, cancellationToken);
+
+    public Task<FiscalPeriodDto> ReopenFiscalPeriodAsync(Guid id, CancellationToken cancellationToken = default) =>
+        SendAsync<FiscalPeriodDto>(HttpMethod.Post, $"api/finance/fiscal-periods/{id}/reopen", null, cancellationToken);
+
+    public async Task<IReadOnlyList<DeviceRegistrationDto>> GetDevicesAsync(CancellationToken cancellationToken = default)
+    {
+        var devices = await SendAsync<IReadOnlyList<DeviceRegistrationDto>>(HttpMethod.Get, "api/devices", null, cancellationToken);
+        var current = DeviceIdentity.CurrentDeviceRegistrationId;
+        if (current is null || devices.All(item => item.Id != current || !item.IsActive))
+        {
+            var local = devices.FirstOrDefault(item =>
+                item.IsActive
+                && string.Equals(item.DeviceCode, DeviceIdentity.MachineDeviceCode(), StringComparison.OrdinalIgnoreCase));
+            if (local is not null)
+            {
+                DeviceIdentity.SetCurrent(local.Id);
+            }
+            else if (current is not null)
+            {
+                DeviceIdentity.Clear();
+            }
+        }
+
+        return devices;
+    }
+
+    public async Task<DeviceRegistrationDto> RegisterDeviceAsync(RegisterDeviceRequest request, CancellationToken cancellationToken = default)
+    {
+        var device = await SendAsync<DeviceRegistrationDto>(HttpMethod.Post, "api/devices", request, cancellationToken);
+        DeviceIdentity.SetCurrent(device.Id);
+        return device;
+    }
+
+    public async Task<DeviceRegistrationDto> RevokeDeviceAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var device = await SendAsync<DeviceRegistrationDto>(HttpMethod.Post, $"api/devices/{id}/revoke", null, cancellationToken);
+        if (DeviceIdentity.CurrentDeviceRegistrationId == id)
+        {
+            DeviceIdentity.Clear();
+        }
+
+        return device;
+    }
 
     public Task<IReadOnlyList<NotificationLogDto>> GetNotificationsAsync(int limit = 100, bool unreadOnly = false, CancellationToken cancellationToken = default) =>
         SendAsync<IReadOnlyList<NotificationLogDto>>(HttpMethod.Get, $"api/notifications?limit={limit}&unreadOnly={(unreadOnly ? "true" : "false")}", null, cancellationToken);
@@ -424,6 +517,11 @@ public sealed class ApiClient
             if (idempotencyKey is not null)
             {
                 request.Headers.TryAddWithoutValidation("Idempotency-Key", idempotencyKey);
+            }
+
+            if (DeviceIdentity.CurrentDeviceRegistrationId is { } deviceRegistrationId)
+            {
+                request.Headers.TryAddWithoutValidation("X-Device-Registration-Id", deviceRegistrationId.ToString("D"));
             }
 
             try

@@ -69,24 +69,48 @@ internal static class PostingSupport
             return period.Id;
         }
 
-        var year = postingDate.Year;
-        var name = $"FY{year}";
-        if (await db.FiscalPeriods.AnyAsync(item => item.StoreId == storeId && item.Name == name, cancellationToken))
+        throw AppException.Validation(
+            "period_not_open",
+            $"No open fiscal period covers {postingDate:yyyy-MM-dd}. Create or reopen the fiscal period before posting.");
+    }
+
+    public static DateTimeOffset ResolveEntryTimestamp(DateTimeOffset? requested, DateTimeOffset now)
+    {
+        if (requested is null)
         {
-            name = $"FY{year}-{postingDate:yyyyMMdd}";
+            return now;
         }
 
-        period = new FiscalPeriod
+        if (requested.Value > now.AddMinutes(1))
         {
-            StoreId = storeId,
-            Name = name,
-            StartDate = new DateOnly(year, 1, 1),
-            EndDate = new DateOnly(year, 12, 31),
-            Status = FiscalPeriodStatus.Open
-        };
-        db.FiscalPeriods.Add(period);
-        await db.SaveChangesAsync(cancellationToken);
-        return period.Id;
+            throw AppException.Validation("posting_date_invalid", "A backdated posting date cannot be in the future.");
+        }
+
+        return requested.Value.ToUniversalTime();
+    }
+
+    public static async Task<Guid?> ResolveDeviceRegistrationIdAsync(
+        KiryanaDbContext db,
+        PostingContext context,
+        Guid? requestedDeviceId,
+        CancellationToken cancellationToken)
+    {
+        var deviceId = requestedDeviceId ?? db.CurrentDeviceRegistrationId;
+        if (deviceId is null)
+        {
+            return null;
+        }
+
+        var device = await db.DeviceRegistrations.FirstOrDefaultAsync(
+            item => item.Id == deviceId.Value
+                    && item.StoreId == context.Store.Id
+                    && item.IsActive
+                    && (item.BranchId == null || item.BranchId == context.Branch.Id),
+            cancellationToken)
+            ?? throw AppException.Validation("device_registration_invalid", "Select an active registered device for this branch.");
+
+        device.LastSeenAtUtc = DateTimeOffset.UtcNow;
+        return device.Id;
     }
 
     public static async Task<Dictionary<string, Guid>> GetAccountIdsAsync(
@@ -141,7 +165,8 @@ internal static class PostingSupport
         string? sourceNumber,
         string description,
         IReadOnlyList<JournalDraftLine> rawLines,
-        Guid? reversalOfJournalEntryId = null)
+        Guid? reversalOfJournalEntryId = null,
+        DateOnly? postingDate = null)
     {
         var lines = rawLines.Where(line => line.DebitPaisa != 0 || line.CreditPaisa != 0).ToList();
         if (lines.Count == 0)
@@ -178,7 +203,7 @@ internal static class PostingSupport
             FiscalPeriodId = fiscalPeriodId,
             DocumentNumber = documentNumber,
             EntryDateUtc = now,
-            PostingDate = context.BusinessDate,
+            PostingDate = postingDate ?? context.BusinessDate,
             Description = description,
             SourceDocumentType = sourceType,
             SourceDocumentId = sourceId,
@@ -220,19 +245,28 @@ internal static class PostingSupport
         string action,
         string entityType,
         Guid entityId,
-        string? details = null)
+        string? details = null,
+        string? beforeJson = null,
+        string? afterJson = null)
     {
         db.AuditLogs.Add(new AuditLog
         {
             StoreId = context.Store.Id,
             BranchId = context.Branch.Id,
             UserId = context.Operator.Id,
+            DeviceRegistrationId = db.CurrentDeviceRegistrationId,
             OccurredAtUtc = DateTimeOffset.UtcNow,
             Action = action,
             EntityType = entityType,
             EntityId = entityId.ToString(),
+            CorrelationId = db.CurrentCorrelationId,
+            HttpMethod = db.CurrentHttpMethod,
+            Path = db.CurrentPath,
+            IpAddress = db.CurrentIpAddress,
             Outcome = "Success",
-            Details = details
+            Details = details,
+            BeforeJson = beforeJson,
+            AfterJson = afterJson
         });
     }
 

@@ -1,5 +1,7 @@
 using KiryanaPOS.Contracts.Cash;
 using KiryanaPOS.Contracts.Catalog;
+using KiryanaPOS.Contracts.Common;
+using KiryanaPOS.Contracts.Finance;
 using KiryanaPOS.Contracts.Parties;
 using KiryanaPOS.Contracts.Printing;
 using KiryanaPOS.Contracts.Purchasing;
@@ -46,6 +48,14 @@ public interface ICatalogService
     Task<ProductImageDto> SetPrimaryProductImageAsync(Guid productId, Guid imageId, CancellationToken cancellationToken = default);
 
     Task DeleteProductImageAsync(Guid productId, Guid imageId, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<EntityTranslationDto>> GetCategoryTranslationsAsync(Guid categoryId, CancellationToken cancellationToken = default);
+
+    Task<EntityTranslationDto> SaveCategoryTranslationAsync(Guid categoryId, SaveEntityTranslationRequest request, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<EntityTranslationDto>> GetPaymentMethodTranslationsAsync(Guid paymentMethodId, CancellationToken cancellationToken = default);
+
+    Task<EntityTranslationDto> SavePaymentMethodTranslationAsync(Guid paymentMethodId, SaveEntityTranslationRequest request, CancellationToken cancellationToken = default);
 }
 
 public interface IInventoryService
@@ -141,6 +151,27 @@ public interface IReportService
     Task<StockReportDto> GetStockReportAsync(CancellationToken cancellationToken = default);
 
     Task<SlowMovingStockReportDto> GetSlowMovingStockReportAsync(int days = 90, CancellationToken cancellationToken = default);
+
+    Task<PartyStatementDto> GetCustomerStatementAsync(Guid customerId, DateOnly fromDate, DateOnly toDate, CancellationToken cancellationToken = default);
+
+    Task<PartyStatementDto> GetSupplierStatementAsync(Guid supplierId, DateOnly fromDate, DateOnly toDate, CancellationToken cancellationToken = default);
+
+    Task<EndOfDayReportDto> GetEndOfDayReportAsync(DateOnly businessDate, CancellationToken cancellationToken = default);
+}
+
+public interface IFinanceAdminService
+{
+    Task<IReadOnlyList<AccountDto>> GetAccountsAsync(CancellationToken cancellationToken = default);
+
+    Task<AccountDto> SaveAccountAsync(SaveAccountRequest request, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<FiscalPeriodDto>> GetFiscalPeriodsAsync(CancellationToken cancellationToken = default);
+
+    Task<FiscalPeriodDto> SaveFiscalPeriodAsync(SaveFiscalPeriodRequest request, CancellationToken cancellationToken = default);
+
+    Task<FiscalPeriodDto> CloseFiscalPeriodAsync(Guid id, CancellationToken cancellationToken = default);
+
+    Task<FiscalPeriodDto> ReopenFiscalPeriodAsync(Guid id, CancellationToken cancellationToken = default);
 }
 
 public interface ISystemManagementService

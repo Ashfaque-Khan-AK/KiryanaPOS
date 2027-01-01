@@ -129,3 +129,64 @@ public sealed record ReportOverviewDto(
     IReadOnlyList<TrialBalanceRowDto> TrialBalance,
     IReadOnlyList<PartyBalanceDto> PartyBalances,
     FinancialStatementsDto? FinancialStatements = null);
+
+public sealed record PartyStatementLineDto(
+    DateTimeOffset OccurredAtUtc,
+    string EntryType,
+    string? DocumentType,
+    string? DocumentNumber,
+    string? Description,
+    long DebitPaisa,
+    long CreditPaisa,
+    long BalancePaisa);
+
+public sealed record PartyStatementDto(
+    string PartyType,
+    Guid PartyId,
+    string Code,
+    string Name,
+    string? Phone,
+    string? Address,
+    string FromDate,
+    string ToDate,
+    long OpeningBalancePaisa,
+    long ClosingBalancePaisa,
+    IReadOnlyList<PartyStatementLineDto> Lines);
+
+public sealed record EndOfDayExpenseDto(
+    Guid Id,
+    string DocumentNumber,
+    string CategoryName,
+    string PaymentMethodName,
+    string Description,
+    long AmountPaisa,
+    bool IsReversal);
+
+public sealed record EndOfDayReportDto(
+    string BusinessDate,
+    string StoreName,
+    string BranchName,
+    string GeneratedBy,
+    DateTimeOffset GeneratedAtUtc,
+    bool CashSessionOpen,
+    string? CashSessionDocumentNumber,
+    long OpeningFloatPaisa,
+    long CashInPaisa,
+    long CashOutPaisa,
+    long ExpectedCashPaisa,
+    int SaleCount,
+    int ReturnCount,
+    long SalesPaisa,
+    long ReturnsPaisa,
+    long NetRevenuePaisa,
+    long CogsPaisa,
+    long GrossProfitPaisa,
+    long ExpensesPaisa,
+    long NetProfitPaisa,
+    long ReceivablesPaisa,
+    long PayablesPaisa,
+    long InventoryValuePaisa,
+    int LowStockCount,
+    IReadOnlyList<PaymentMethodSummaryDto> PaymentMethods,
+    IReadOnlyList<EndOfDayExpenseDto> Expenses,
+    IReadOnlyList<LowStockDto> LowStockItems);

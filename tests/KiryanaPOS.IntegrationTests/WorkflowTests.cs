@@ -29,7 +29,7 @@ public sealed class WorkflowTests
         Assert.Equal(1, await db.Branches.CountAsync());
         Assert.Equal(1, await db.Users.CountAsync());
         Assert.Equal(2, await db.Roles.CountAsync());
-        Assert.Equal(49, await db.Permissions.CountAsync());
+        Assert.Equal(50, await db.Permissions.CountAsync());
         Assert.Equal(24, await db.Accounts.CountAsync());
         Assert.Equal(6, await db.Units.CountAsync());
         Assert.Equal(6, await db.Categories.CountAsync());

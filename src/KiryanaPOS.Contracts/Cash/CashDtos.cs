@@ -45,6 +45,8 @@ public sealed record CreateExpenseRequest(
     long AmountPaisa,
     string Description,
     string? PayeeName,
-    string? ReferenceNumber);
+    string? ReferenceNumber,
+    DateTimeOffset? ExpenseDateUtc = null,
+    Guid? DeviceRegistrationId = null);
 
 public sealed record ReverseExpenseRequest(string? Reason = null);

@@ -19,19 +19,22 @@ public sealed record CreateSaleRequest(
     long InvoiceDiscountPaisa,
     IReadOnlyList<TenderRequest> Payments,
     string? Notes,
-    Guid? HeldSaleId = null);
+    Guid? HeldSaleId = null,
+    Guid? DeviceRegistrationId = null,
+    DateTimeOffset? SaleDateUtc = null);
 
 public sealed record CreateHeldSaleRequest(Guid? CustomerId, IReadOnlyList<SaleLineRequest> Items,
-    long InvoiceDiscountPaisa, string? Notes);
+    long InvoiceDiscountPaisa, string? Notes, Guid? DeviceRegistrationId = null);
 
 public sealed record HeldSaleListItemDto(Guid Id, string HoldNumber, DateTimeOffset HeldAtUtc, Guid? CustomerId,
-    string? CustomerName, long GrandTotalPaisa, string Status, int ItemCount);
+    string? CustomerName, long GrandTotalPaisa, string Status, int ItemCount, Guid? DeviceRegistrationId = null);
 
 public sealed record HeldSaleLineDto(Guid ProductId, Guid ProductUnitId, string ProductName, string UnitName,
     long QuantityMilli, long UnitPricePaisa, long LineDiscountPaisa, long TaxPaisa, long LineTotalPaisa);
 
 public sealed record HeldSaleDetailDto(Guid Id, string HoldNumber, Guid? CustomerId, string? Notes, long InvoiceDiscountPaisa,
-    long GrandTotalPaisa, string Status, DateTimeOffset HeldAtUtc, IReadOnlyList<HeldSaleLineDto> Items);
+    long GrandTotalPaisa, string Status, DateTimeOffset HeldAtUtc, IReadOnlyList<HeldSaleLineDto> Items,
+    Guid? DeviceRegistrationId = null);
 
 public sealed record SaleListItemDto(
     Guid Id,
@@ -95,7 +98,8 @@ public sealed record SaleDetailDto(
     string? Notes,
     string SoldByName,
     IReadOnlyList<SaleDetailItemDto> Items,
-    IReadOnlyList<PaymentDetailDto> Payments);
+    IReadOnlyList<PaymentDetailDto> Payments,
+    Guid? DeviceRegistrationId = null);
 
 public sealed record SaleReturnLineRequest(
     Guid SaleItemId,

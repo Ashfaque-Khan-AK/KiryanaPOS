@@ -1,7 +1,8 @@
 # KiryanaPOS Updated Roadmap
 
 **Status date:** 2027-01-01  
-**Current scope:** Core single-PC store workflows include held sales with captured-price checkout, capped credit-sale refunds, owner-configurable cashier discount ceilings, POS unit-price override, sale/purchase returns, negotiated purchase-return credits, stock count and inter-branch transfer workflows (including draft/in-transit cancellation and partial receipt), batch/expiry/FEFO tracking, supplier refunds, payment/expense/purchase-return reversals, scheduled/encrypted/verified backup with retention and matching product-image media archive, durable receipt templates/print jobs, device registration, in-app notification logs, stock/slow-moving/expiry reports, report CSV export, journal-backed financial statements, idempotent retries including desktop transport key reuse, busy-lock retry, print-ready receipt generation, measured-item spend-to-quantity conversion, effective-dated price-type administration, product Urdu/Sindhi translations, product image management, store-defined localization overrides and bundled Urdu/Sindhi fonts. Release test gate passed with 121 tests.  
+**Current scope:** Core single-PC store workflows include held sales with captured-price checkout, capped credit-sale refunds, owner-configurable cashier discount ceilings, POS unit-price override and minimum-sale enforcement, sale/purchase returns, negotiated purchase-return credits, stock count and inter-branch transfer workflows (including draft/in-transit cancellation and partial receipt), batch/expiry/FEFO tracking, supplier refunds, payment/expense/purchase-return reversals, scheduled/encrypted/verified backup with retention and matching product-image media archive, durable receipt templates/print jobs, device registration/attribution, in-app and automated Owner low-stock/expense notifications, optional backdated sales/expenses within an existing open fiscal period, stock/slow-moving/expiry reports, customer/supplier chronological statements, detailed end-of-day reporting with printable HTML, report CSV export, finance account/fiscal-period administration, journal-backed financial statements, 46 integrity/consistency triggers, idempotent retries including desktop transport key reuse, busy-lock retry, print-ready receipt generation, measured-item spend-to-quantity conversion, effective-dated price-type administration, product/category/payment-method Urdu/Sindhi translations, product image management, store-defined localization overrides, 775-key catalogs and bundled Urdu/Sindhi fonts. Approved single-PC demo policy defaults are recorded in `DECISIONS.md`. Release test gate passed with 129 tests.
+
 **Deployment boundary:** Keep the API bound to loopback; startup rejects non-loopback URLs and runtime non-loopback requests return `403 loopback_only` until the LAN security phase is complete.
 
 ## Phase 1 — Close financial and retry policy gaps (complete)
@@ -18,11 +19,17 @@
 1. Product-level batch and expiry controls, FEFO allocation and batch-level stock consistency are implemented across posting, reversal, transfer, adjustment, count and report workflows.
 2. Negotiated purchase-return credits and supplier refund recording are implemented with variance/ledger/journal/refund-cap handling and reversal coverage.
 3. Stock valuation/reorder, slow-moving and expiry/batch reports are implemented in API, desktop and CSV export.
-4. Transfer cancellation, proportional partial receipt, product image storage/preview, product translations and effective-dated price-type history are implemented with automated integration coverage; batch/expiry regression coverage and remaining inventory/accounting acceptance on target hardware remain part of the release checklist.
+4. Transfer cancellation, proportional partial receipt, product image storage/preview, product/category/payment-method translations and effective-dated price-type history are implemented with automated integration coverage; batch/expiry regression coverage and remaining inventory/accounting acceptance on target hardware remain part of the release checklist.
+
+## Deferred software batch (complete under approved demo policy defaults)
+
+1. Category/payment-method translations via existing `LocalizedResources`, automated Owner notifications, backdated posting/open-period enforcement, explicit/header device linkage, chronological statements, date-aware end-of-day detail, finance account/fiscal-period administration and 15 additive consistency triggers are implemented and covered by `DeferredWorkflowTests`/`SecurityWorkflowTests`/`SchemaTests`.
+2. Desktop Settings and Reports provide translation preload/edit, account hierarchy, fiscal-period lifecycle, statements/EOD export to printable self-contained HTML; catalogs contain 775 keys each.
+3. Approved demo policy defaults apply: single-PC loopback, tax-exclusive/current configured rates, `4300`/`5200` classification, store-wide credit limit, no negative stock, backdating only within an existing open period, and minimum-sale override enforcement with `Wholesale` reference-only.
 
 ## Phase 3 — Desktop and release hardening
 
-1. Complete GUI automation and manual acceptance for all pages and RTL languages, including transfer, refund, reversal, batch, device, notification, template and print-job controls.
+1. Complete GUI automation and manual acceptance for all pages and RTL languages, including transfer, refund, reversal, batch, category/payment-method translation, finance, statement/EOD, device, notification, template and print-job controls using `docs/DEMO_CHECKLIST.md`.
 2. Durable receipt template and print-job workflows are implemented and tested; physical printer/spooler output and Urdu/Sindhi printer shaping remain environment-dependent acceptance items.
 3. Backup scheduling, retention, optional AES-256-GCM encryption and matching `.media` product-image archive backup/restore are implemented and automated. Target-hardware restore drills (including media archive sidecars on a separate machine) and published Windows installer/service startup acceptance remain open. Portable package can be refreshed after final verification.
 4. Bundled OFL Noto Nastaliq Urdu and Noto Naskh Arabic fonts are embedded for Urdu/Sindhi, and store-defined localization overrides plus product translations are implemented; manual shaping acceptance on target machines remains part of the hardware checklist.
@@ -36,10 +43,9 @@
 ## Deferred by explicit policy/scope decision
 
 - Cloud sync/conflict policy and PostgreSQL migration strategy.
-- Full audit before/after JSON/correlation coverage and additional SQLite triggers for service-level invariants.
-- Category/payment-method entity-name translations beyond product translations.
-- Low-stock/expense notification automation, printable statements/end-of-day reports, category/discount report detail and per-sale/held-bill device link wiring.
-- Open policy sign-off for minimum-sale/wholesale price thresholds, per-branch credit limits, negative-stock authorization, backdated ledger policy and final tax/chart-of-accounts classification.
+- Uniform before/after JSON for older admin audit actions and cross-row SQLite triggers for service-enforced invariants (cumulative return limits, journal totals, stock recomputation, cross-row batch conservation).
+- Automatic period-end closing/retained-earnings entries, opening-balance import, explicit party/category soft-delete UI and shared category/discount report detail.
+- Production policy sign-off beyond approved demo defaults: tax-inclusive/recoverable model, final chart-of-accounts/variance classification, per-branch credit limits, backdated policy beyond the existing open period, negative-stock authorization and wholesale/minimum-sale changes.
 - Pinning/localizing every remaining hardware integration (certified scanner/weighing scale/barcode label printer), physical print transport and target-hardware installer/font-shaping/restore acceptance.
 
 ## Verification gate

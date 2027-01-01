@@ -137,6 +137,7 @@ public sealed class InventoryService : IInventoryService
 
         long totalCost = 0;
         var createdItemCount = 0;
+        var lowStockCandidates = new List<(Product Product, long QuantityMilli, long ReorderLevelMilli)>();
         foreach (var line in request.Items)
         {
             var product = products[line.ProductId];
@@ -212,6 +213,7 @@ public sealed class InventoryService : IInventoryService
                 : WeightedAverageCost.AverageAfterIssue(balance.QuantityMilli, balance.AverageCostMicroPaisa, line.QuantityMilli);
             balance.QuantityMilli = balanceAfter;
             balance.UpdatedAtUtc = now;
+            lowStockCandidates.Add((product, balance.QuantityMilli, balance.ReorderLevelMilli));
 
             var movementType = type switch
             {
@@ -264,6 +266,13 @@ public sealed class InventoryService : IInventoryService
                 });
             }
         }
+
+        await NotificationSupport.CreateLowStockAlertsAsync(
+            _db,
+            context,
+            lowStockCandidates,
+            now,
+            cancellationToken);
 
         string? journalNumber = null;
         if (totalCost > 0)
@@ -370,6 +379,7 @@ public sealed class InventoryService : IInventoryService
 
         long gain = 0;
         long loss = 0;
+        var lowStockCandidates = new List<(Product Product, long QuantityMilli, long ReorderLevelMilli)>();
         if (variances.Count > 0)
         {
             var adjustmentNumber = await PostingSupport.ReserveNumberAsync(_db, _allocator, context, DocumentType.StockAdjustment, cancellationToken);
@@ -392,6 +402,7 @@ public sealed class InventoryService : IInventoryService
                     : WeightedAverageCost.AverageAfterIssue(balance.QuantityMilli, balance.AverageCostMicroPaisa, quantity);
                 balance.QuantityMilli = checked(balance.QuantityMilli + entry.Delta);
                 balance.UpdatedAtUtc = now;
+                lowStockCandidates.Add((entry.Product, balance.QuantityMilli, balance.ReorderLevelMilli));
                 if (entry.Batch is not null)
                 {
                     if (incoming) BatchSupport.Restore(entry.Batch, quantity, now, context.Operator.Id);
@@ -438,6 +449,12 @@ public sealed class InventoryService : IInventoryService
                 PostingSupport.AddJournal(_db, context, periodId, journalNumber, DocumentType.StockCount, count.Id, countNumber,
                     $"Physical stock count {countNumber}", journalLines);
             }
+            await NotificationSupport.CreateLowStockAlertsAsync(
+                _db,
+                context,
+                lowStockCandidates,
+                now,
+                cancellationToken);
             PostingSupport.AddAudit(_db, context, "inventory.count_reconciled", nameof(StockCount), count.Id,
                 $"{countNumber}: {variances.Count} variance(s), gain {gain}, loss {loss}");
         }
