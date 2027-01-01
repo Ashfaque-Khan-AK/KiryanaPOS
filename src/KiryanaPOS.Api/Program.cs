@@ -27,6 +27,7 @@ builder.Host.UseSerilog((context, services, loggerConfiguration) =>
 });
 
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.ContentRootPath);
+builder.Services.AddScoped<DemoDataSeeder>();
 builder.Services.AddHostedService<BackupSchedulerService>();
 builder.Services.AddProblemDetails();
 builder.Services.AddEndpointsApiExplorer();
@@ -56,11 +57,36 @@ if (!string.IsNullOrWhiteSpace(configuredUrls))
 
 var app = builder.Build();
 
-if (builder.Configuration.GetValue("Database:ApplyMigrationsOnStartup", true))
+var seedDemo = args.Any(argument =>
+    string.Equals(argument, "--seed-demo", StringComparison.OrdinalIgnoreCase));
+if (seedDemo || builder.Configuration.GetValue("Database:ApplyMigrationsOnStartup", true))
 {
     using var scope = app.Services.CreateScope();
     var initializer = scope.ServiceProvider.GetRequiredService<DatabaseInitializer>();
     await initializer.InitializeAsync();
+
+    if (seedDemo)
+    {
+        try
+        {
+            var seeder = scope.ServiceProvider.GetRequiredService<DemoDataSeeder>();
+            var result = await seeder.SeedAsync();
+            Console.WriteLine(result.ToConsoleSummary());
+            return;
+        }
+        catch (AppException exception)
+        {
+            Console.Error.WriteLine($"Demo data seeding failed: [{exception.Code}] {exception.Message}");
+            Environment.ExitCode = 1;
+            return;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine($"Demo data seeding failed: {exception}");
+            Environment.ExitCode = 1;
+            return;
+        }
+    }
 }
 
 app.Use(async (context, next) =>

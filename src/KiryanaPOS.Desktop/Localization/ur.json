@@ -492,6 +492,7 @@
   "Users.Deactivated": "کیشیئر اکاؤنٹ غیر فعال ہو گیا۔",
   "Users.ResetPassword": "پاس ورڈ دوبارہ ترتیب دیں",
   "Users.PasswordReset": "کیشیئر کا پاس ورڈ تبدیل ہو گیا؛ پرانے سیشن ختم کر دیے گئے۔",
+  "Users.OwnerProtected": "مالک کا اکاؤنٹ محفوظ ہے۔ اجازتیں، رعایت کی حد یا پاس ورڈ تبدیل کرنے کے لیے کیشیئر اکاؤنٹ منتخب کریں یا بنائیں۔",
   "Auth.ChangePassword": "پاس ورڈ تبدیل کریں",
   "Auth.CurrentPassword": "موجودہ پاس ورڈ",
   "Auth.NewPassword": "نیا پاس ورڈ",

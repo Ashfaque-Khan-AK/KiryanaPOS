@@ -41,12 +41,18 @@
         <Grid RowDefinitions="Auto,Auto,*" RowSpacing="10">
           <StackPanel Orientation="Horizontal" Spacing="10">
             <TextBlock Text="{Binding SelectedUser.FullName}" Classes="sectionTitle" />
-            <Button Classes="secondary" Command="{Binding ToggleActiveCommand}" IsVisible="{Binding SelectedUser.IsActive}">
+            <Button Classes="secondary" Command="{Binding ToggleActiveCommand}" IsVisible="{Binding IsSelectedUserActiveCashier}">
               <loc:LocalizedText Key="Users.Deactivate" />
             </Button>
-            <Button Classes="secondary" Command="{Binding ToggleActiveCommand}" IsVisible="{Binding IsSelectedUserInactive}">
+            <Button Classes="secondary" Command="{Binding ToggleActiveCommand}" IsVisible="{Binding IsSelectedUserInactiveCashier}">
               <loc:LocalizedText Key="Users.Activate" />
             </Button>
+          </StackPanel>
+          <StackPanel Grid.Row="1" Spacing="6" IsVisible="{Binding IsSelectedUserOwner}">
+            <TextBlock Text="{Binding SelectedUser.UserName}" Classes="muted" />
+            <Border Classes="soft">
+              <loc:LocalizedText Key="Users.OwnerProtected" Classes="muted" TextWrapping="Wrap" />
+            </Border>
           </StackPanel>
           <StackPanel Grid.Row="1" Spacing="8" IsVisible="{Binding IsSelectedUserCashier}">
             <loc:LocalizedText Key="Users.Permissions" Classes="muted" />

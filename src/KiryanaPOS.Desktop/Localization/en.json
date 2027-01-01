@@ -492,6 +492,7 @@
   "Users.Deactivated": "Cashier account deactivated.",
   "Users.ResetPassword": "Reset password",
   "Users.PasswordReset": "Cashier password reset; previous sessions were signed out.",
+  "Users.OwnerProtected": "Owner accounts are protected. Create or select a cashier account to manage permissions, discount limit or password.",
   "Auth.ChangePassword": "Change password",
   "Auth.CurrentPassword": "Current password",
   "Auth.NewPassword": "New password",

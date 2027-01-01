@@ -17,8 +17,8 @@ Observed final Release result after all changes:
 | Test assembly | Failed | Passed | Skipped | Total |
 |---|---:|---:|---:|---:|
 | KiryanaPOS.UnitTests.dll | 0 | 43 | 0 | 43 |
-| KiryanaPOS.IntegrationTests.dll | 0 | 86 | 0 | 86 |
-| **Total** | **0** | **129** | **0** | **129** |
+| KiryanaPOS.IntegrationTests.dll | 0 | 89 | 0 | 89 |
+| **Total** | **0** | **132** | **0** | **132** |
 
 The Release solution build completed with 0 warnings and 0 errors. Integration tests use temporary file-backed SQLite databases and apply production EF migrations through the integration host. Tests are intentionally serialized because each test owns a real migrated database.
 
@@ -26,12 +26,12 @@ The Release solution build completed with 0 warnings and 0 errors. Integration t
 
 ### Unit tests (43)
 - `ApiClientTests` (4): stable idempotency-key reuse across transport retries, new key per explicit command, bounded timeout retries mapped to `ApiTimeout`, unreachable retries mapped to `ApiUnreachable`, and GET requests without an idempotency key.
-- `LocalizationAndCalculatorTests` (4): sale invoice-discount/tax allocation, purchase invoice-discount/tax capitalization, calculator overflow rejected as validation error, localization key/placeholder parity and referenced-key/placeholder checks across `en`/`ur`/`sd` (775 keys each).
+- `LocalizationAndCalculatorTests` (4): sale invoice-discount/tax allocation, purchase invoice-discount/tax capitalization, calculator overflow rejected as validation error, localization key/placeholder parity and referenced-key/placeholder checks across `en`/`ur`/`sd` (776 keys each).
 - `DesktopPresentationTests` (3): localized product display/search preference, per-language/store override fallback with inactive override suppression, and POS unit-price override parsing, reset and invalid-input flags.
 - `MoneyAndQuantityMathTests`: integer money/line/tax rounding, proration, range validation, exact rational quantity conversion, spend-to-quantity conversion.
 - `WeightedAverageCostTests`: first receipt, blended receipt, issue at current average, zero-stock reset, zero-cost receipt, depletion/invalid cases.
 
-### Integration tests (86)
+### Integration tests (89)
 - `BusinessScenarioTests` (20): supplied business scenarios plus accounting/regression cases, opening float/expected cash, expired price rejection, party payment reference/trimming, return allocation rounding, rollback and concurrency checks.
 - `FeatureWorkflowTests` (6): purchase-return weighted-average accounting/variance and duplicate-line stock rollback, negotiated purchase-return credit validation/variance/refund cap/reversal, held-bill lifecycle/captured-price stability/replay/void, inactive barcode rejection, credit-sale refund cap/customer-credit accounting.
 - `WorkflowTests` (8): sales/purchases/parties/cash/expenses/reports posting, cash overdraw/variance, opening float and drawer math, journal-backed statements, discounted-sale partial-return top-product revenue.
@@ -47,13 +47,15 @@ The Release solution build completed with 0 warnings and 0 errors. Integration t
 - `ImmutabilityAndNumberingTests` (4): append-only/delete triggers, posted immutability, transaction-bound numbering and rollback.
 - `SchemaTests` (3): expected 66 application tables, 46 triggers (50 permissions, 24 system accounts), migrations/model snapshot, seed/baseline data.
 - `DocumentationTests` (1): all 66 tables documented exactly once in `docs/DATABASE.md` and defined in `docs/ERD.md`.
+- `DemoDataSeederTests` (2): rejects a setup-pending Owner before creating demo data; seeds 3 cashiers (active/inactive and `sales.discount.item` override), 15 translated demo products, 4 customers, 3 suppliers, 3 purchases, 5 sales across cash/card/wallet/credit, 2 expenses and 1 held bill through production services; verifies balanced journals, expected cash, party balances, low-stock ghee alert, marker-based idempotent rerun, marker-loss resume without duplication and automatic current-year open fiscal period creation when the prior period is behind the business date.
+- `DesktopTemplateTests` (1): static regression check that `App.axaml` registers `vm:UsersViewModel` -> `views:UsersView`, `UsersView` binds active/inactive Cashier and Owner state properties plus `Users.OwnerProtected`, and all `en`/`ur`/`sd` catalogs contain the new key.
 
 ### Business scenarios covered
-Cartons-to-bottles conversion, kg/grams conversion, fractional kg sale, weighted-average purchase cost, credit sale with customer balance, partial customer payment, customer advance application, supplier credit purchase/payable, partial supplier payment, sale return with restock/refund or credit, multi-tender cash sale with change, expense reducing expected drawer cash, insufficient stock rollback, duplicate supplier invoice rejection, simulated failed posting rollback, concurrent numbering/postings, held-bill captured pricing, credit-sale refund caps, negotiated purchase-return credits, reversals, inter-branch transfers, batch/expiry FEFO flows, encrypted scheduled backup/restore with product-image media archive, durable print job rendering/status transitions, stock/slow-moving reports, device/notification management, idempotency and desktop retry-key behavior, transfer cancellation and partial receipt, price history, product/category/payment-method translations/images, localization overrides, minimum-sale/credit/stock/backdating policies, automated Owner notifications, finance administration, chronological statements, historical end-of-day, validated device attribution and consistency triggers.
+Cartons-to-bottles conversion, kg/grams conversion, fractional kg sale, weighted-average purchase cost, credit sale with customer balance, partial customer payment, customer advance application, supplier credit purchase/payable, partial supplier payment, sale return with restock/refund or credit, multi-tender cash sale with change, expense reducing expected drawer cash, insufficient stock rollback, duplicate supplier invoice rejection, simulated failed posting rollback, concurrent numbering/postings, held-bill captured pricing, credit-sale refund caps, negotiated purchase-return credits, reversals, inter-branch transfers, batch/expiry FEFO flows, encrypted scheduled backup/restore with product-image media archive, durable print job rendering/status transitions, stock/slow-moving reports, device/notification management, idempotency and desktop retry-key behavior, transfer cancellation and partial receipt, price history, product/category/payment-method translations/images, localization overrides, minimum-sale/credit/stock/backdating policies, automated Owner notifications, finance administration, chronological statements, historical end-of-day, validated device attribution, consistency triggers and the explicit idempotent demo fixture/fiscal-year rollover plus Users-page template state regression.
 
 ## Not covered by this automated run
 
-- Desktop GUI interaction automation and fresh manual UI/RTL smoke on target Windows hardware, including batch, refund, reversal, transfer cancellation/partial receipt, product/category/payment-method translation and image/price editors, POS override, localization overrides, finance account/fiscal-period controls, statement/end-of-day printable HTML, device, notification, template and print-job controls. Use `docs/DEMO_CHECKLIST.md`.
+- Desktop GUI interaction automation and fresh manual UI/RTL smoke on target Windows hardware, including interactive Owner login and navigation to the Users & permissions page, batch, refund, reversal, transfer cancellation/partial receipt, product/category/payment-method translation and image/price editors, POS override, localization overrides, finance account/fiscal-period controls, statement/end-of-day printable HTML, device, notification, template and print-job controls. `DesktopTemplateTests` is a static regression check, not full GUI automation. Use `docs/DEMO_CHECKLIST.md`.
 - Physical printer/spooler output and manual verification of bundled Noto Urdu/Sindhi font shaping on target machines.
 - Windows installer/service startup and launcher behavior on a clean target machine.
 - Target-hardware restore drills for scheduled/encrypted backups and the product-image media archive on a separate machine (automated database/media round-trip, retention and media-replacement tests pass; see `BackupEncryptionAndPrintTests`).

@@ -51,6 +51,9 @@
     <DataTemplate DataType="vm:InventoryViewModel">
       <views:InventoryView />
     </DataTemplate>
+    <DataTemplate DataType="vm:UsersViewModel">
+      <views:UsersView />
+    </DataTemplate>
   </Application.DataTemplates>
 
   <Application.Styles>

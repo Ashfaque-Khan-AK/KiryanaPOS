@@ -26,4 +26,4 @@ LAN client deployment is not supported yet. The API binds to `127.0.0.1:5187`, s
 
 ## Release checks
 
-Build with `dotnet build KiryanaPOS.sln -c Release`; run the full suite with `dotnet test KiryanaPOS.sln -c Release` (currently 43 unit + 86 integration = 129 tests). Record exact results in `docs/TEST_RESULTS.md`. Printer output, target-hardware backup/restore drill (including the media archive), GUI/RTL/bundled-font shaping smoke, genuine two-machine non-loopback rejection and published-package launch checks must be recorded separately before release using `docs/DEMO_CHECKLIST.md`.
+Build with `dotnet build KiryanaPOS.sln -c Release`; run the full suite with `dotnet test KiryanaPOS.sln -c Release` (currently 43 unit + 89 integration = 132 tests). Record exact results in `docs/TEST_RESULTS.md`. Printer output, target-hardware backup/restore drill (including the media archive), GUI/RTL/bundled-font shaping smoke, genuine two-machine non-loopback rejection and published-package launch checks must be recorded separately before release using `docs/DEMO_CHECKLIST.md`.

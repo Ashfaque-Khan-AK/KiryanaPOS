@@ -492,6 +492,7 @@
   "Users.Deactivated": "ڪيشئر اڪائونٽ غير فعال ٿيو.",
   "Users.ResetPassword": "پاسورڊ ري سيٽ ڪريو",
   "Users.PasswordReset": "ڪيشئر پاسورڊ ري سيٽ ٿيو؛ پراڻا سيشن ختم ڪيا ويا.",
+  "Users.OwnerProtected": "مالڪ جو اڪائونٽ محفوظ آهي. اجازتون، رعايت جي حد يا پاسورڊ تبديل ڪرڻ لاءِ ڪيشئر اڪائونٽ چونڊيو يا ٺاهيو.",
   "Auth.ChangePassword": "پاسورڊ تبديل ڪريو",
   "Auth.CurrentPassword": "موجوده پاسورڊ",
   "Auth.NewPassword": "نئون پاسورڊ",

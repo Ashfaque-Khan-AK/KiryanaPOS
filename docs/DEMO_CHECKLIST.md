@@ -2,7 +2,7 @@
 
 **Status date:** 2027-01-01  
 **Scope:** Single-PC loopback demonstration (`http://127.0.0.1:5187`) under the approved demo policy defaults (`DECISIONS.md` ADR-049).  
-**Automated baseline:** Release build 0 warnings / 0 errors; 43 unit + 86 integration = **129 passing tests**, 0 failed, 0 skipped (see `TEST_RESULTS.md`). Hardware, GUI/RTL smoke, physical printing, installer/service startup and separate-machine restore remain manual acceptance items and are not proven by automated tests.
+**Automated baseline:** Release build 0 warnings / 0 errors; 43 unit + 89 integration = **132 passing tests**, 0 failed, 0 skipped (see `TEST_RESULTS.md`). Hardware, GUI/RTL smoke, physical printing, installer/service startup and separate-machine restore remain manual acceptance items and are not proven by automated tests.
 
 ## 1. Approved demonstration policies
 
@@ -13,7 +13,7 @@ Use these defaults during the client demo without implying production accounting
 - Seeded classification for `4300` Purchase Price Variance and `5200` Cash Over/Short.
 - Store-wide customer credit limit enforcement.
 - Negative stock is not allowed.
-- Backdated sales/expenses only within an existing open fiscal period (no automatic period creation; future dates rejected). Sale prices resolve against effective price rows at the requested sale timestamp.
+- Backdated sales/expenses only within an existing open fiscal period (no automatic period creation for normal postings; the explicit `--seed-demo` CLI adds the current-year open period only when the current business date is uncovered; future dates rejected). Sale prices resolve against effective price rows at the requested sale timestamp.
 - Minimum-sale price enforcement requires `sales.price.override`; `Wholesale` is reference-only.
 - Secure LAN mode, cloud sync/PostgreSQL, physical printer transport and production tax/accounting changes are out of demo scope unless separately approved.
 
@@ -26,17 +26,20 @@ Use these defaults during the client demo without implying production accounting
   dotnet build KiryanaPOS.sln -c Release
   dotnet test KiryanaPOS.sln -c Release
   ```
-  Record actual totals; current verified expectation is 129 passed, 0 failed, 0 skipped, build 0 warnings/0 errors.
+  Record actual totals; current verified expectation is 132 passed (43 unit + 89 integration), 0 failed, 0 skipped, build 0 warnings/0 errors.
 - [ ] Start API: `dotnet run --project src/KiryanaPOS.Api`; confirm it binds to `http://127.0.0.1:5187` and `/api/health/ready` returns 200.
-- [ ] Start desktop: `dotnet run --project src/KiryanaPOS.Desktop`.
 - [ ] Complete first-run Owner setup with a non-default strong password; verify the setup is local-only and cannot be repeated.
+- [ ] Optional demo fixture (after Owner setup, with the API stopped or before starting it): run `dotnet run --project src/KiryanaPOS.Api -c Release -- --seed-demo`. Confirm the summary reports 3 cashiers, 15 products, 4 customers, 3 suppliers, 3 purchases, 5 sales, 2 expenses and 1 held bill on the first run, and that a second run reports already seeded with no changes. The explicit switch is demo-only; never run it against live store data. Demo cashier password: `DemoCashier#2027` (`cashier1` active, `cashier2` active with extra `sales.discount.item` and 10% discount ceiling, `cashier3` inactive).
+- [ ] Start desktop: `dotnet run --project src/KiryanaPOS.Desktop`.
 - [ ] Confirm Settings shows store profile, categories/brands, finance accounts/fiscal periods, backup/devices/templates/notifications and localization options.
 
 ## 3. Suggested client demo walkthrough
 
-1. **Authentication and roles**
-   - [ ] Log in as Owner; create a Cashier account with default permissions and an optional per-cashier discount ceiling.
+1. **Authentication, roles and Users & permissions**
+   - [ ] Log in as Owner; open **Users & permissions** and confirm the page renders (title/refresh, cashier list, permission panel) instead of a blank content area. Verify Owner is selected when no cashier exists, shows the localized owner-protection guidance and has no Deactivate/Activate action; select `cashier1`/`cashier2`/`cashier3` (if demo data is seeded) and verify only active Cashiers show Deactivate while inactive `cashier3` shows Activate.
+   - [ ] Create a Cashier account with default permissions and an optional per-cashier discount ceiling; confirm demo `cashier1` logs in with the documented demo password, `cashier3` is rejected while inactive and `cashier2` can apply an item discount within the configured ceiling.
    - [ ] Log out and log in as Cashier; verify restricted actions (purchase, returns/reversal, backup, settings, finance) are unavailable/denied, then log back in as Owner.
+   - [ ] (If demo fixture seeded) Verify Dashboard/Catalog show demo sales, 15 `DEMO-*` products with Urdu/Sindhi translations, low-stock ghee alert, 4 customers/3 suppliers, held bill and cash/card/wallet/credit sales.
 
 2. **Catalog, translations and images**
    - [ ] Create/edit a product with base and package units, retail/wholesale/minimum prices, Urdu/Sindhi product names, image upload/preview, barcode and batch/expiry flag.
@@ -108,7 +111,8 @@ These items are intentionally not claimed as verified in the current environment
 
 | Item | Result / evidence | Date | Verified by |
 |---|---|---|---|
-| Automated restore/build/test (129 tests) |  |  |  |
+| Automated restore/build/test (132 tests) |  |  |  |
+| Users & permissions page + demo fixture smoke |  |  |  |
 | Manual GUI/RTL/font smoke | Pending target hardware |  |  |
 | Receipt/A4 print output | Pending hardware |  |  |
 | Backup/restore separate-machine drill | Pending target environment |  |  |

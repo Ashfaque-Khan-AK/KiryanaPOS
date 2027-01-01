@@ -32,12 +32,19 @@ public partial class UsersViewModel : PageViewModel
     public ObservableCollection<CashierPermissionOption> Permissions { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSelectedUserInactive), nameof(IsSelectedUserCashier))]
+    [NotifyPropertyChangedFor(nameof(IsSelectedUserInactive), nameof(IsSelectedUserCashier),
+        nameof(IsSelectedUserActiveCashier), nameof(IsSelectedUserInactiveCashier), nameof(IsSelectedUserOwner))]
     private ManagedUserDto? _selectedUser;
 
     public bool IsSelectedUserInactive => SelectedUser is { IsActive: false };
 
     public bool IsSelectedUserCashier => SelectedUser is { Role: "Cashier" };
+
+    public bool IsSelectedUserActiveCashier => SelectedUser is { Role: "Cashier", IsActive: true };
+
+    public bool IsSelectedUserInactiveCashier => SelectedUser is { Role: "Cashier", IsActive: false };
+
+    public bool IsSelectedUserOwner => SelectedUser is { Role: "Owner" };
 
     [ObservableProperty]
     private string _newUserName = string.Empty;
@@ -119,7 +126,8 @@ public partial class UsersViewModel : PageViewModel
         var users = await Api.GetUsersAsync();
         Users.Clear();
         foreach (var user in users) Users.Add(user);
-        if (SelectedUser is null || Users.All(x => x.UserId != SelectedUser.UserId)) SelectedUser = Users.FirstOrDefault(x => x.Role == "Cashier");
+        if (SelectedUser is null || Users.All(x => x.UserId != SelectedUser.UserId))
+            SelectedUser = Users.FirstOrDefault(x => x.Role == "Cashier") ?? Users.FirstOrDefault();
         else SelectedUser = Users.Single(x => x.UserId == SelectedUser.UserId);
     }
 
