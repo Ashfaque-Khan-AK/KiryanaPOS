@@ -41,7 +41,8 @@ public enum StockMovementType
     TransferIn,
     StockCountGain,
     StockCountLoss,
-    PurchaseReturnReversal
+    PurchaseReturnReversal,
+    TransferCancelled
 }
 
 public enum AdjustmentType { Opening, Increase, Decrease, Damage, Expiry, Correction }
@@ -50,7 +51,7 @@ public enum AdjustmentStatus { Draft, Posted, Cancelled, Reversed }
 
 public enum StockCountStatus { Draft, Counting, Posted, Cancelled }
 
-public enum TransferStatus { Draft, InTransit, Received, Cancelled }
+public enum TransferStatus { Draft, InTransit, Received, Cancelled, Partial }
 
 public enum SaleStatus { Posted, Reversed }
 

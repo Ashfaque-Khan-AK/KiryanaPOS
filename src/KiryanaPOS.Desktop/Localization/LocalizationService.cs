@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using KiryanaPOS.Contracts.System;
 
 namespace KiryanaPOS.Desktop.Localization;
 
@@ -14,6 +15,8 @@ public sealed class LocalizationService
 {
     private const string DefaultLanguage = "en";
     private readonly Dictionary<string, IReadOnlyDictionary<string, string>> _catalogs = new(StringComparer.Ordinal);
+    private IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> _overrides =
+        new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
 
     public LocalizationService()
     {
@@ -39,6 +42,27 @@ public sealed class LocalizationService
 
     public IReadOnlyList<LanguageOption> Languages { get; }
 
+    public void SetOverrides(IEnumerable<LocalizedResourceDto> resources)
+    {
+        var overrides = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        foreach (var resource in resources.Where(item => item.IsActive && !string.IsNullOrWhiteSpace(item.ResourceKey)))
+        {
+            var language = resource.LanguageCode.Trim().ToLowerInvariant();
+            if (!overrides.TryGetValue(language, out var resourcesForLanguage))
+            {
+                resourcesForLanguage = new Dictionary<string, string>(StringComparer.Ordinal);
+                overrides[language] = resourcesForLanguage;
+            }
+
+            resourcesForLanguage[resource.ResourceKey.Trim()] = resource.Value;
+        }
+
+        _overrides = overrides.ToDictionary(
+            item => item.Key,
+            item => (IReadOnlyDictionary<string, string>)item.Value,
+            StringComparer.Ordinal);
+    }
+
     public string Get(string languageCode, string key)
     {
         if (TryGet(languageCode, key, out var value))
@@ -51,9 +75,23 @@ public sealed class LocalizationService
 
     public bool TryGet(string languageCode, string key, out string value)
     {
+        if (_overrides.TryGetValue(languageCode, out var overridden) && overridden.TryGetValue(key, out var overrideValue))
+        {
+            value = overrideValue;
+            return true;
+        }
+
         if (_catalogs.TryGetValue(languageCode, out var catalog) && catalog.TryGetValue(key, out var localized))
         {
             value = localized;
+            return true;
+        }
+
+        if (!string.Equals(languageCode, DefaultLanguage, StringComparison.Ordinal)
+            && _overrides.TryGetValue(DefaultLanguage, out var defaultOverridden)
+            && defaultOverridden.TryGetValue(key, out var defaultOverrideValue))
+        {
+            value = defaultOverrideValue;
             return true;
         }
 

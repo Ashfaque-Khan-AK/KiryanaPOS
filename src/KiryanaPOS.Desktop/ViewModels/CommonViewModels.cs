@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using KiryanaPOS.Contracts.Catalog;
 using KiryanaPOS.Contracts.Common;
 using KiryanaPOS.Desktop.Localization;
 using KiryanaPOS.Desktop.Services;
@@ -23,6 +24,40 @@ public static class DisplayText
 
     public static string Customer(string? name) =>
         string.IsNullOrWhiteSpace(name) ? LocalizationManager.Instance.Get("WalkInCustomer") : name;
+
+    public static string PriceType(string? priceType) =>
+        string.IsNullOrWhiteSpace(priceType)
+            ? string.Empty
+            : LocalizationManager.Instance.GetOrRaw("PriceType." + priceType, priceType);
+
+    public static string ProductName(ProductDto product, string? languageCode = null)
+    {
+        var language = languageCode ?? LocalizationManager.Instance.LanguageCode;
+        var translation = product.Translations?.FirstOrDefault(item =>
+            item.IsActive
+            && string.Equals(item.LanguageCode, language, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(item.Name));
+        return translation?.Name ?? product.Name;
+    }
+
+    public static bool ProductMatches(ProductDto product, string query)
+    {
+        if (query.Length == 0)
+        {
+            return true;
+        }
+
+        if (product.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || product.Sku.Contains(query, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return product.Translations?.Any(item => item.IsActive
+            && (item.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || (item.ShortName?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (item.Keywords?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))) == true;
+    }
 
     public static string Error(Exception exception)
     {

@@ -8,6 +8,7 @@ using KiryanaPOS.Contracts.Setup;
 using KiryanaPOS.Contracts.Catalog;
 using KiryanaPOS.Contracts.Parties;
 using KiryanaPOS.Contracts.Sales;
+using KiryanaPOS.Contracts.System;
 using KiryanaPOS.Domain.Common;
 using KiryanaPOS.Domain.Core;
 using KiryanaPOS.Domain.SystemManagement;
@@ -265,6 +266,98 @@ public sealed class SecurityWorkflowTests
 
         Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("api/auth/logout", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("api/test/own-sales")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Catalog_prices_translations_and_transfer_cancel_are_exposed_over_http()
+    {
+        await using var seeded = await PosTestHost.CreateAsync();
+        await using var server = await SecurityTestServer.StartAsync(seeded.DatabasePath);
+        using var client = server.Client;
+        Assert.True((await client.PostAsJsonAsync("api/auth/setup-owner",
+            new OwnerSetupRequest("owner", "Shop Owner", "a-strong-owner-password-123"))).IsSuccessStatusCode);
+        var login = await LoginAsync(client, "owner", "a-strong-owner-password-123");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.AccessToken);
+
+        var bootstrap = await client.GetFromJsonAsync<BootstrapDto>("api/bootstrap");
+        var each = bootstrap!.Units.Single(unit => unit.Code == "PC");
+        var categoryId = bootstrap.Categories.First().Id;
+        var productResponse = await client.PostAsJsonAsync("api/products", new SaveProductRequest(
+            null,
+            "HTTP-CLOSE",
+            "Closure Product",
+            categoryId,
+            each.Id,
+            500,
+            0,
+            0,
+            true,
+            OpeningQuantityMilli: 5_000,
+            OpeningUnitCostPaisa: 100,
+            Translations: [new SaveProductTranslationRequest("ur", "بندش مصنوع")]));
+        var productContent = await productResponse.Content.ReadAsStringAsync();
+        Assert.True(productResponse.StatusCode == HttpStatusCode.OK, $"Product creation failed: {productContent}");
+        var product = (await productResponse.Content.ReadFromJsonAsync<SaveProductResultDto>())!;
+
+        var listed = (await client.GetFromJsonAsync<IReadOnlyList<ProductDto>>("api/products"))!
+            .Single(item => item.Id == product.Id);
+        var translation = Assert.Single(listed.Translations!);
+        Assert.Equal("ur", translation.LanguageCode);
+        Assert.Equal("بندش مصنوع", translation.Name);
+
+        var units = (await client.GetFromJsonAsync<IReadOnlyList<ProductUnitAdminDto>>($"api/products/{product.Id}/units"))!;
+        var baseUnit = units.Single(item => item.UnitId == each.Id);
+        var priceResponse = await client.PostAsJsonAsync($"api/products/{product.Id}/prices",
+            new SaveProductPriceRequest(baseUnit.Id, "Wholesale", 450));
+        Assert.Equal(HttpStatusCode.OK, priceResponse.StatusCode);
+        var prices = (await client.GetFromJsonAsync<IReadOnlyList<ProductPriceDto>>($"api/products/{product.Id}/prices"))!;
+        Assert.Equal(500, prices.Single(item => item.PriceType == "Retail" && item.IsActive).AmountPaisa);
+        Assert.Equal(450, prices.Single(item => item.PriceType == "Wholesale" && item.IsActive).AmountPaisa);
+
+        Guid branchId;
+        await using (var db = seeded.CreateContext())
+        {
+            var storeId = await db.Stores.Select(item => item.Id).SingleAsync();
+            var branch = new Branch
+            {
+                StoreId = storeId,
+                Code = "HTTP-BR",
+                Name = "HTTP Branch",
+                IsHeadOffice = false,
+                IsActive = true
+            };
+            db.Branches.Add(branch);
+            await db.SaveChangesAsync();
+            branchId = branch.Id;
+        }
+
+        var transferResponse = await client.PostAsJsonAsync("api/inventory/transfers",
+            new CreateStockTransferRequest(branchId, [new StockTransferLineRequest(product.Id, 1_000)], "HTTP cancel"));
+        Assert.Equal(HttpStatusCode.Created, transferResponse.StatusCode);
+        var transfer = (await transferResponse.Content.ReadFromJsonAsync<StockTransferResultDto>())!;
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"api/inventory/transfers/{transfer.Id}/dispatch", null)).StatusCode);
+        Assert.Equal(4_000, (await client.GetFromJsonAsync<IReadOnlyList<ProductDto>>("api/products"))!.Single(item => item.Id == product.Id).StockQuantityMilli);
+
+        var cancelResponse = await client.PostAsync($"api/inventory/transfers/{transfer.Id}/cancel", null);
+        Assert.Equal(HttpStatusCode.OK, cancelResponse.StatusCode);
+        var cancelled = (await cancelResponse.Content.ReadFromJsonAsync<StockTransferResultDto>())!;
+        Assert.Equal("Cancelled", cancelled.Status);
+        Assert.Equal(5_000, (await client.GetFromJsonAsync<IReadOnlyList<ProductDto>>("api/products"))!.Single(item => item.Id == product.Id).StockQuantityMilli);
+
+        var localizationResponse = await client.PostAsJsonAsync("api/localization/resources",
+            new SaveLocalizedResourceRequest("en", "Common", "Pos.Title", "Counter Checkout"));
+        Assert.Equal(HttpStatusCode.OK, localizationResponse.StatusCode);
+        var overrides = (await client.GetFromJsonAsync<IReadOnlyList<LocalizedResourceDto>>("api/localization/overrides"))!;
+        Assert.Equal("Counter Checkout", overrides.Single(item => item.ResourceKey == "Pos.Title").Value);
+
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        var imageResponse = await client.PostAsJsonAsync($"api/products/{product.Id}/images",
+            new SaveProductImageRequest("pixel.png", "image/png", Convert.ToBase64String(png), "Pixel", true));
+        Assert.Equal(HttpStatusCode.Created, imageResponse.StatusCode);
+        var image = (await imageResponse.Content.ReadFromJsonAsync<ProductImageDto>())!;
+        Assert.True(image.IsPrimary);
+        var imageContent = await client.GetByteArrayAsync($"api/products/{product.Id}/images/{image.Id}/content");
+        Assert.Equal(png, imageContent);
     }
 
     [Fact]

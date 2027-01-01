@@ -27,9 +27,16 @@ All user-management calls require `users.manage`, which only Owner has by defaul
 | GET | `/api/brands` | `catalog.view` | List store brands. |
 | POST | `/api/brands` | `catalog.manage` | Create/update a brand; send `id: null` to create. |
 | GET | `/api/products` | `catalog.view` | List products with branch stock/batch/expiry flags; cost/stock fields require the corresponding sensitive permissions. |
-| POST | `/api/products` | `catalog.manage` | Create/update a product, optional opening stock/batch details, reorder level and unit configuration. |
+| POST | `/api/products` | `catalog.manage` | Create/update a product, optional opening stock/batch details, reorder level, unit configuration and optional Urdu/Sindhi `translations` (blank translated names delete the translation). |
 | GET | `/api/products/{productId}/units` | `catalog.view` | List configured product units, conversion ratios and effective retail prices. |
 | POST | `/api/products/{productId}/units` | `catalog.manage` | Create/update a product-specific unit conversion and retail price. |
+| GET | `/api/products/{productId}/prices` | `catalog.view` | List effective-dated `ProductPrices` history for a product (`Retail`, `Wholesale`, `MinimumSale`, `PurchaseReference`). |
+| POST | `/api/products/{productId}/prices` | `catalog.manage` | Add effective-dated price history for a product unit and supported price type; prior active row is closed with `effectiveToUtc` and history amounts are never edited. |
+| GET | `/api/products/{productId}/images` | `catalog.view` | List product image metadata (single primary flag, SHA-256, content type, paths). |
+| GET | `/api/products/{productId}/images/{imageId}/content` | `catalog.view` | Download validated local image bytes by product/image id. |
+| POST | `/api/products/{productId}/images` | `catalog.manage` | Save a base64 JPEG/PNG/WebP image (max 2 MB, magic-byte validated, stored under `media/{storeN}/{productN}/{imageIdN}.{ext}` beside the SQLite database); optional primary flag. |
+| POST | `/api/products/{productId}/images/{imageId}/primary` | `catalog.manage` | Mark one image primary, clearing the prior primary flag. |
+| DELETE | `/api/products/{productId}/images/{imageId}` | `catalog.manage` | Delete an image row and its local media file. |
 | GET | `/api/products/barcode/{barcode}` | `catalog.view` | Resolve an active product unit by an active barcode; inactive products/units are rejected. |
 | GET | `/api/products/{productId}/units/{productUnitId}/barcodes` | `catalog.view` | List all barcodes registered for one product unit. |
 | POST | `/api/products/{productId}/barcodes` | `catalog.manage` | Add/update a barcode, optionally marking it primary. |
@@ -42,7 +49,9 @@ All user-management calls require `users.manage`, which only Owner has by defaul
 | GET | `/api/inventory/transfers` | `inventory.transfer` | List stock transfers involving the operator's active branch. |
 | POST | `/api/inventory/transfers` | `inventory.transfer` | Create a stock transfer draft to another branch; optional explicit source batch per line. |
 | POST | `/api/inventory/transfers/{id}/dispatch` | `inventory.transfer` | Dispatch a draft from the operator's branch; stock moves to `1210` in transit. |
-| POST | `/api/inventory/transfers/{id}/receive` | `inventory.transfer` | Receive an in-transit transfer at the destination branch, preserving batch identity. |
+| POST | `/api/inventory/transfers/{id}/receive` | `inventory.transfer` | Receive remaining in-transit transfer quantities at the destination branch, preserving batch identity; completes the transfer. |
+| POST | `/api/inventory/transfers/{id}/receive-partial` | `inventory.transfer` | Receive selected positive line quantities from an in-transit transfer; allocates remaining cost proportionally, posts destination batches/journals and leaves status `Partial` until fully received. |
+| POST | `/api/inventory/transfers/{id}/cancel` | `inventory.transfer` | Cancel a `Draft` or `InTransit` transfer from the source branch; in-transit cancellation restores source weighted-average stock/batch quantity and reverses `1210` journals. |
 
 ## Sales, purchasing and parties
 
@@ -75,10 +84,10 @@ All user-management calls require `users.manage`, which only Owner has by defaul
 | POST | `/api/cash/close` | `cash.session.close` | Close the session with counted cash and variance posting. |
 | POST | `/api/expenses` | `expenses.create` | Record an expense; cash-drawer methods require an open session and sufficient expected cash. |
 | POST | `/api/expenses/{id}/reverse` | `expenses.reverse` | Reverse a posted expense with mirrored cash/journal entries and history link. |
-| GET/POST | `/api/backups` | `backup.manage` | List backup history or create a SHA-256 verified SQLite online backup (encrypted when `Backup:EncryptionKey` is configured). |
+| GET/POST | `/api/backups` | `backup.manage` | List backup history or create a SHA-256 verified SQLite online backup plus matching `.media` product-image archive sidecar (both encrypted when `Backup:EncryptionKey` is configured). |
 | GET | `/api/backups/policy` | `backup.manage` | Report schedule enabled/interval, retention days/count and encryption-enabled policy. |
 | POST | `/api/backups/scheduled/run` | `backup.manage` | Run the due-check scheduled backup path immediately; returns created backup or no-op result. |
-| POST | `/api/backups/{id}/restore` | `backup.manage` | Restore a verified completed backup after creating a pre-restore safety backup; encrypted backup requires the configured key. |
+| POST | `/api/backups/{id}/restore` | `backup.manage` | Restore a verified completed backup after creating a pre-restore safety backup, validating/extracting its `.media` archive and replacing the local `media/` tree; encrypted backup/media requires the configured key. |
 | GET | `/api/print/templates` | `settings.manage` | List receipt templates. |
 | POST | `/api/print/templates` | `settings.manage` | Create/update a template (document type `SaleReceipt`/`SaleReturnReceipt`/`PurchaseReceipt`/`PaymentReceipt`, active language, 58/80 mm width, HTML or JSON `{"body":"..."}` with `{{Placeholder}}` tokens). |
 | DELETE | `/api/print/templates/{id}` | `settings.manage` | Soft-delete a receipt template. |
@@ -91,6 +100,9 @@ All user-management calls require `users.manage`, which only Owner has by defaul
 | GET | `/api/notifications?limit={int}&unreadOnly={bool}` | `auth.session` | List the caller's in-app notification log records. |
 | POST | `/api/notifications` | `settings.manage` | Create a durable in-app notification record for a store user (`InApp` channel only). |
 | POST | `/api/notifications/{id}/read` | `auth.session` | Mark the caller's notification as read. |
+| GET | `/api/localization/overrides` | `auth.session` | Load active store-defined `LocalizedResources` overrides for the desktop after sign-in. |
+| GET | `/api/localization/resources` | `settings.manage` | List all localized-resource rows (active and inactive) for settings administration. |
+| POST | `/api/localization/resources` | `settings.manage` | Upsert a store-scoped localized resource by language/namespace/key with active flag and `localization.saved` audit. |
 | GET | `/api/reports/dashboard` | `reports.dashboard` | Dashboard KPIs and recent activity. |
 | GET | `/api/reports/overview?from=yyyy-MM-dd&to=yyyy-MM-dd` | `reports.profit` | Date-filtered overview including top products using persisted net revenue after invoice-discount allocation. |
 | GET | `/api/reports/stock` | `reports.profit` | Stock valuation/reorder report with per-product quantity, value and reorder flags. |
@@ -99,7 +111,7 @@ All user-management calls require `users.manage`, which only Owner has by defaul
 
 Store setting requests accept `storeName`, address fields, phone, email, `defaultLanguageCode` (`en`, `ur`, `sd`), `receiptHeader` and `receiptFooter`. Category and brand codes are unique within the store. Deactivation is supported through the `isActive` field; master data is not physically removed.
 
-Product unit conversions are exact positive integer ratios: `conversionNumerator / conversionDenominator` base units per selected unit. The selected unit must share the product base unit's measurement dimension; the base unit is fixed at 1:1. Each product unit can have an effective-dated retail price and multiple globally unique barcodes, with at most one primary barcode.
+Product unit conversions are exact positive integer ratios: `conversionNumerator / conversionDenominator` base units per selected unit. The selected unit must share the product base unit's measurement dimension; the base unit is fixed at 1:1. Each product unit can have an effective-dated retail price and multiple globally unique barcodes, with at most one primary barcode. The prices endpoints additionally store `Wholesale`, `MinimumSale` and `PurchaseReference` history; inserting a new row closes the prior active same-type row with `effectiveToUtc` and `isActive=false` without editing historical amounts. Sales default to the active `Retail` price; a permission-gated unit-price override is accepted on sale lines when `sales.price.override` is granted. Product translations accept configured language codes (for example `ur`/`sd`); blank translated names remove that translation on update. Product images accept base64 JSON, validate declared type plus magic bytes for JPEG/PNG/WebP, enforce the 2 MB limit and SHA-256 integrity, keep at most one primary image, and store bytes in the local SQLite data directory's `media/` subtree; persistence requires `catalog.manage` and never exposes the raw filesystem path.
 
 Batch/expiry-tracked products require batch numbers on receipts and expiry dates when expiry-tracked. Outbound allocations default to FEFO (earliest expiry first, non-expiring last, then oldest receipt) and explicit batch selection validates branch/product ownership and remaining stock. Stock balances and weighted-average valuation remain at product level.
 
@@ -109,7 +121,7 @@ Authenticated mutating `/api` requests with an `Idempotency-Key` header are prot
 
 ## Errors
 
-Errors use ProblemDetails with a stable `code`, including `authentication_required`, `session_expired`, `invalid_credentials`, `account_locked`, `permission_denied`, `loopback_only`, `owner_setup_local_only`, `password_too_short`, `insufficient_stock`, `insufficient_batch_stock`, `batch_number_required`, `expiry_date_required`, `batch_details_conflict`, `held_sale_invalid`, `held_sale_expired`, `supplier_invoice_duplicate`, `negotiated_credit_invalid`, `payment_not_standalone`, `refund_exceeds_paid_amount`, `backup_not_restorable`, `backup_encryption_key_missing`, `template_code_exists`, `template_invalid`, `print_template_invalid`, `print_job_status_invalid`, `print_copies_invalid`, `device_fingerprint_conflict`, `device_type_invalid`, `notification_channel_unsupported`, `idempotency_conflict` and `concurrency_conflict`.
+Errors use ProblemDetails with a stable `code`, including `authentication_required`, `session_expired`, `invalid_credentials`, `account_locked`, `permission_denied`, `loopback_only`, `owner_setup_local_only`, `password_too_short`, `insufficient_stock`, `insufficient_batch_stock`, `batch_number_required`, `expiry_date_required`, `batch_details_conflict`, `held_sale_invalid`, `held_sale_expired`, `supplier_invoice_duplicate`, `negotiated_credit_invalid`, `payment_not_standalone`, `refund_exceeds_paid_amount`, `price_invalid`, `price_type_invalid`, `product_translation_invalid`, `product_translation_language_invalid`, `product_image_invalid`, `product_image_storage_failed`, `product_image_integrity_failed`, `product_image_path_invalid`, `transfer_branch_mismatch`, `transfer_not_cancellable`, `transfer_not_dispatchable`, `transfer_not_receivable`, `transfer_receive_invalid`, `transfer_receive_exceeds_remaining`, `localization_language_invalid`, `localization_resource_invalid`, `backup_not_restorable`, `backup_encryption_key_missing`, `template_code_exists`, `template_invalid`, `print_template_invalid`, `print_job_status_invalid`, `print_copies_invalid`, `device_fingerprint_conflict`, `device_type_invalid`, `notification_channel_unsupported`, `idempotency_conflict` and `concurrency_conflict`.
 
 ## Deployment
 

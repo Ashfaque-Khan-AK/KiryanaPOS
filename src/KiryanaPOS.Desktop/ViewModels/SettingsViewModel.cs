@@ -36,6 +36,15 @@ public sealed record PrintJobRow(
     string PrinterText,
     string TimeText);
 
+public sealed record LocalizationResourceRow(
+    Guid Id,
+    string LanguageCode,
+    string ResourceKey,
+    string Value,
+    string? Description,
+    string Summary,
+    bool IsActive);
+
 public partial class SettingsViewModel : PageViewModel
 {
     public SettingsViewModel(ApiClient api) : base(api) { }
@@ -52,9 +61,16 @@ public partial class SettingsViewModel : PageViewModel
     public ObservableCollection<DeviceRow> Devices { get; } = [];
     public ObservableCollection<string> DeviceTypes { get; } = ["Desktop", "Mobile", "Printer"];
     public ObservableCollection<NotificationListRow> Notifications { get; } = [];
+    public ObservableCollection<LocalizationResourceRow> LocalizationResources { get; } = [];
 
     [ObservableProperty] private DeviceRow? _selectedDevice;
     [ObservableProperty] private NotificationListRow? _selectedNotification;
+    [ObservableProperty] private LocalizationResourceRow? _selectedLocalizationResource;
+    [ObservableProperty] private string _localizationLanguageCode = "en";
+    [ObservableProperty] private string _localizationKey = string.Empty;
+    [ObservableProperty] private string _localizationValue = string.Empty;
+    [ObservableProperty] private string _localizationDescription = string.Empty;
+    [ObservableProperty] private bool _localizationIsActive = true;
     [ObservableProperty] private string _newDeviceName = string.Empty;
     [ObservableProperty] private string _newDeviceCode = string.Empty;
     [ObservableProperty] private string _newDeviceType = "Desktop";
@@ -111,6 +127,7 @@ public partial class SettingsViewModel : PageViewModel
         await ReloadPrintJobsAsync();
         await ReloadDevicesAsync();
         await ReloadNotificationsAsync();
+        await ReloadLocalizedResourcesAsync();
         ResetTemplateEditor();
         InitializeDeviceDefaults();
     });
@@ -292,6 +309,58 @@ public partial class SettingsViewModel : PageViewModel
         await ReloadNotificationsAsync();
     });
 
+    partial void OnSelectedLocalizationResourceChanged(LocalizationResourceRow? value)
+    {
+        if (value is null)
+        {
+            return;
+        }
+
+        LocalizationLanguageCode = value.LanguageCode;
+        LocalizationKey = value.ResourceKey;
+        LocalizationValue = value.Value;
+        LocalizationDescription = value.Description ?? string.Empty;
+        LocalizationIsActive = value.IsActive;
+    }
+
+    [RelayCommand]
+    private void NewLocalizationResource()
+    {
+        SelectedLocalizationResource = null;
+        LocalizationLanguageCode = "en";
+        LocalizationKey = string.Empty;
+        LocalizationValue = string.Empty;
+        LocalizationDescription = string.Empty;
+        LocalizationIsActive = true;
+    }
+
+    [RelayCommand]
+    private Task RefreshLocalizationResourcesAsync() => RunAsync(ReloadLocalizedResourcesAsync);
+
+    [RelayCommand]
+    private Task SaveLocalizationResourceAsync() => RunAsync(async () =>
+    {
+        if (string.IsNullOrWhiteSpace(LocalizationLanguageCode)
+            || string.IsNullOrWhiteSpace(LocalizationKey)
+            || string.IsNullOrWhiteSpace(LocalizationValue))
+        {
+            ShowErrorKey("Validation.LocalizationRequired");
+            return;
+        }
+
+        var saved = await Api.SaveLocalizedResourceAsync(new SaveLocalizedResourceRequest(
+            LocalizationLanguageCode,
+            "Common",
+            LocalizationKey.Trim(),
+            LocalizationValue.Trim(),
+            string.IsNullOrWhiteSpace(LocalizationDescription) ? null : LocalizationDescription.Trim(),
+            LocalizationIsActive));
+        Loc.ApplyOverrides(await Api.GetActiveLocalizedResourcesAsync());
+        ShowStatusKey("Settings.LocalizationSaved", saved.ResourceKey);
+        await ReloadLocalizedResourcesAsync();
+        SelectedLocalizationResource = LocalizationResources.FirstOrDefault(item => item.Id == saved.Id);
+    });
+
     [RelayCommand]
     private Task RestoreBackupAsync() => RunAsync(async () =>
     {
@@ -390,6 +459,26 @@ public partial class SettingsViewModel : PageViewModel
         {
             SelectedNotification = null;
         }
+    }
+
+    private async Task ReloadLocalizedResourcesAsync()
+    {
+        var selectedId = SelectedLocalizationResource?.Id;
+        LocalizationResources.Clear();
+        foreach (var item in await Api.GetLocalizedResourcesAsync())
+        {
+            var status = item.IsActive ? Loc.Get("Common.Active") : Loc.Get("Common.Inactive");
+            LocalizationResources.Add(new LocalizationResourceRow(
+                item.Id,
+                item.LanguageCode,
+                item.ResourceKey,
+                item.Value,
+                item.Description,
+                $"{item.LanguageCode.ToUpperInvariant()} · {item.ResourceKey} · {status} · {item.Value}",
+                item.IsActive));
+        }
+
+        SelectedLocalizationResource = LocalizationResources.FirstOrDefault(item => item.Id == selectedId);
     }
 
     private void InitializeDeviceDefaults()

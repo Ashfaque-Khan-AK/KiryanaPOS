@@ -32,6 +32,20 @@ public interface ICatalogService
     Task<IReadOnlyList<ProductBarcodeDto>> GetProductBarcodesAsync(Guid productId, Guid productUnitId, CancellationToken cancellationToken = default);
 
     Task<ProductBarcodeDto> SaveProductBarcodeAsync(Guid productId, SaveProductBarcodeRequest request, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ProductPriceDto>> GetProductPricesAsync(Guid productId, CancellationToken cancellationToken = default);
+
+    Task<ProductPriceDto> SaveProductPriceAsync(Guid productId, SaveProductPriceRequest request, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ProductImageDto>> GetProductImagesAsync(Guid productId, CancellationToken cancellationToken = default);
+
+    Task<ProductImageDto> SaveProductImageAsync(Guid productId, SaveProductImageRequest request, CancellationToken cancellationToken = default);
+
+    Task<ProductImageContentDto> GetProductImageContentAsync(Guid productId, Guid imageId, CancellationToken cancellationToken = default);
+
+    Task<ProductImageDto> SetPrimaryProductImageAsync(Guid productId, Guid imageId, CancellationToken cancellationToken = default);
+
+    Task DeleteProductImageAsync(Guid productId, Guid imageId, CancellationToken cancellationToken = default);
 }
 
 public interface IInventoryService
@@ -42,7 +56,10 @@ public interface IInventoryService
     Task<IReadOnlyList<StockTransferDto>> GetTransfersAsync(CancellationToken cancellationToken = default);
     Task<StockTransferResultDto> CreateTransferAsync(CreateStockTransferRequest request, CancellationToken cancellationToken = default);
     Task<StockTransferResultDto> DispatchTransferAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<StockTransferResultDto> CancelTransferAsync(Guid id, CancellationToken cancellationToken = default);
     Task<StockTransferResultDto> ReceiveTransferAsync(Guid id, CancellationToken cancellationToken = default);
+
+    Task<StockTransferResultDto> ReceiveTransferPartialAsync(Guid id, ReceiveStockTransferRequest request, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<BranchOptionDto>> GetTransferBranchesAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ProductBatchDto>> GetBatchesAsync(Guid? productId, bool includeEmpty = true, CancellationToken cancellationToken = default);
     Task<InventoryBatchReportDto> GetBatchReportAsync(int withinDays = 30, CancellationToken cancellationToken = default);
@@ -139,6 +156,12 @@ public interface ISystemManagementService
     Task<NotificationLogDto> CreateNotificationAsync(CreateNotificationRequest request, CancellationToken cancellationToken = default);
 
     Task<NotificationLogDto> MarkNotificationReadAsync(Guid id, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<LocalizedResourceDto>> GetLocalizedResourcesAsync(CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<LocalizedResourceDto>> GetActiveLocalizedResourcesAsync(CancellationToken cancellationToken = default);
+
+    Task<LocalizedResourceDto> SaveLocalizedResourceAsync(SaveLocalizedResourceRequest request, CancellationToken cancellationToken = default);
 }
 
 public interface IPrintService

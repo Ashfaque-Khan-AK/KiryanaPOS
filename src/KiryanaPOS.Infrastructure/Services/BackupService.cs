@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using KiryanaPOS.Application.Abstractions;
@@ -135,16 +136,26 @@ public sealed class BackupService : IBackupService
         }
 
         var encrypted = await IsEncryptedFileAsync(sourcePath, cancellationToken);
+        var encryptionKey = ResolveEncryptionKey();
+        if (encrypted && encryptionKey is null)
+        {
+            throw AppException.Validation("backup_encryption_key_missing", "This backup is encrypted but Backup:EncryptionKey is not configured.");
+        }
+
         string? decryptedPath = null;
+        PreparedMediaRestore? preparedMedia = null;
         try
         {
+            preparedMedia = await PrepareMediaRestoreAsync(
+                GetMediaSidecarPath(sourcePath),
+                databaseDirectory,
+                encryptionKey,
+                cancellationToken);
             var restorePath = sourcePath;
             if (encrypted)
             {
-                var key = ResolveEncryptionKey()
-                    ?? throw AppException.Validation("backup_encryption_key_missing", "This backup is encrypted but Backup:EncryptionKey is not configured.");
                 decryptedPath = Path.Combine(backupDirectory, $".restore-{Guid.NewGuid():N}.db");
-                await DecryptFileAsync(sourcePath, decryptedPath, key, cancellationToken);
+                await DecryptFileAsync(sourcePath, decryptedPath, encryptionKey!, cancellationToken);
                 restorePath = decryptedPath;
             }
 
@@ -178,6 +189,11 @@ public sealed class BackupService : IBackupService
 
             _db.ChangeTracker.Clear();
             await _db.Database.MigrateAsync(cancellationToken);
+            if (preparedMedia is not null)
+            {
+                ApplyPreparedMedia(databaseDirectory, preparedMedia);
+            }
+
             var restoredContext = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
 
             await EnsureHistoryExistsAsync(sourceHistory, cancellationToken);
@@ -213,6 +229,21 @@ public sealed class BackupService : IBackupService
                     // Never expose a decrypted restore copy longer than necessary.
                 }
             }
+
+            if (preparedMedia is not null)
+            {
+                try
+                {
+                    if (Directory.Exists(preparedMedia.TempRoot))
+                    {
+                        Directory.Delete(preparedMedia.TempRoot, recursive: true);
+                    }
+                }
+                catch
+                {
+                    // Best-effort cleanup of restore staging.
+                }
+            }
         }
     }
 
@@ -231,6 +262,7 @@ public sealed class BackupService : IBackupService
         var fileName = $"kiryana-{startedAt:yyyyMMdd-HHmmss}-{backupType.ToString().ToLowerInvariant()}-{Guid.NewGuid():N}.db"
                        + (encrypted ? ".enc" : string.Empty);
         var filePath = Path.Combine(backupDirectory, fileName);
+        var mediaSidecarPath = GetMediaSidecarPath(filePath);
         var workPath = encrypted ? Path.Combine(backupDirectory, $".{Guid.NewGuid():N}.backup.tmp") : filePath;
         var relativePath = Path.GetRelativePath(Path.GetDirectoryName(databasePath)!, filePath).Replace('\\', '/');
         var history = new BackupHistory
@@ -273,6 +305,12 @@ public sealed class BackupService : IBackupService
                 File.Delete(workPath);
             }
 
+            await CreateMediaArchiveAsync(
+                Path.Combine(Path.GetDirectoryName(databasePath)!, "media"),
+                mediaSidecarPath,
+                encryptionKey,
+                cancellationToken);
+
             var fileInfo = new FileInfo(filePath);
             history.SizeBytes = fileInfo.Length;
             history.Sha256 = await ComputeSha256Async(filePath, cancellationToken);
@@ -284,7 +322,7 @@ public sealed class BackupService : IBackupService
                 "backup.create",
                 nameof(BackupHistory),
                 history.Id,
-                $"{backupType}: {fileName} ({history.SizeBytes} bytes){(encrypted ? " encrypted" : string.Empty)}");
+                $"{backupType}: {fileName} ({history.SizeBytes} bytes){(encrypted ? " encrypted" : string.Empty)}; database and media archive");
             await _db.SaveChangesAsync(cancellationToken);
             await PruneExpiredBackupsAsync(context, history.Id, protectedBackupId, cancellationToken);
             return history;
@@ -311,9 +349,14 @@ public sealed class BackupService : IBackupService
                     File.Delete(workPath);
                 }
 
-                if (encrypted && File.Exists(filePath))
+                if (File.Exists(filePath))
                 {
                     File.Delete(filePath);
+                }
+
+                if (File.Exists(mediaSidecarPath))
+                {
+                    File.Delete(mediaSidecarPath);
                 }
             }
             catch
@@ -381,6 +424,12 @@ public sealed class BackupService : IBackupService
                 if (File.Exists(path))
                 {
                     File.Delete(path);
+                }
+
+                var mediaSidecarPath = GetMediaSidecarPath(path);
+                if (File.Exists(mediaSidecarPath))
+                {
+                    File.Delete(mediaSidecarPath);
                 }
 
                 _db.BackupHistories.Remove(item);
@@ -658,6 +707,191 @@ public sealed class BackupService : IBackupService
         }
     }
 
+    private static string GetMediaSidecarPath(string backupPath)
+    {
+        return backupPath + ".media";
+    }
+
+    private static async Task CreateMediaArchiveAsync(
+        string mediaDirectory,
+        string destinationPath,
+        byte[]? encryptionKey,
+        CancellationToken cancellationToken)
+    {
+        var tempZipPath = destinationPath + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            await using (var zipStream = new FileStream(tempZipPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create))
+            {
+                if (Directory.Exists(mediaDirectory))
+                {
+                    var mediaRoot = Path.GetFullPath(mediaDirectory)
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    foreach (var file in Directory.EnumerateFiles(mediaDirectory, "*", SearchOption.AllDirectories)
+                                 .OrderBy(item => item, StringComparer.OrdinalIgnoreCase))
+                    {
+                        var fullPath = Path.GetFullPath(file);
+                        if (!fullPath.StartsWith(mediaRoot, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var relativePath = Path.GetRelativePath(mediaDirectory, fullPath).Replace('\\', '/');
+                        var entry = archive.CreateEntry("media/" + relativePath, CompressionLevel.Optimal);
+                        await using var source = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                        await using var target = entry.Open();
+                        await source.CopyToAsync(target, cancellationToken);
+                    }
+                }
+            }
+
+            if (encryptionKey is not null)
+            {
+                await EncryptFileAsync(tempZipPath, destinationPath, encryptionKey, cancellationToken);
+            }
+            else
+            {
+                File.Move(tempZipPath, destinationPath, overwrite: true);
+            }
+        }
+        finally
+        {
+            if (File.Exists(tempZipPath))
+            {
+                try { File.Delete(tempZipPath); } catch { /* cleanup best effort */ }
+            }
+        }
+    }
+
+    private static async Task<PreparedMediaRestore?> PrepareMediaRestoreAsync(
+        string sidecarPath,
+        string databaseDirectory,
+        byte[]? encryptionKey,
+        CancellationToken cancellationToken)
+    {
+        if (!File.Exists(sidecarPath))
+        {
+            return null;
+        }
+
+        var tempRoot = Path.Combine(databaseDirectory, $".restore-media-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var zipPath = sidecarPath;
+            if (await IsEncryptedFileAsync(sidecarPath, cancellationToken))
+            {
+                if (encryptionKey is null)
+                {
+                    throw AppException.Validation("backup_encryption_key_missing", "This backup media archive is encrypted but Backup:EncryptionKey is not configured.");
+                }
+
+                zipPath = Path.Combine(tempRoot, "media.zip");
+                await DecryptFileAsync(sidecarPath, zipPath, encryptionKey, cancellationToken);
+            }
+
+            var mediaRoot = Path.Combine(tempRoot, "media");
+            var mediaPrefix = Path.GetFullPath(mediaRoot)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            try
+            {
+                await using var zipStream = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read);
+                foreach (var entry in archive.Entries)
+                {
+                    var normalized = entry.FullName.Replace('\\', '/');
+                    if (string.IsNullOrEmpty(normalized) || normalized.EndsWith('/'))
+                    {
+                        continue;
+                    }
+
+                    if (!normalized.StartsWith("media/", StringComparison.Ordinal))
+                    {
+                        throw new InvalidDataException("Backup media entry is outside the media directory.");
+                    }
+
+                    var relativePath = normalized["media/".Length..];
+                    if (relativePath.Length == 0
+                        || Path.IsPathRooted(relativePath)
+                        || relativePath.Split('/').Any(part => part.Length == 0 || part == "." || part == ".."))
+                    {
+                        throw new InvalidDataException("Backup media entry path is invalid.");
+                    }
+
+                    var destinationPath = Path.GetFullPath(Path.Combine(
+                        mediaRoot,
+                        relativePath.Replace('/', Path.DirectorySeparatorChar)));
+                    if (!destinationPath.StartsWith(mediaPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidDataException("Backup media entry path escapes the media directory.");
+                    }
+
+                    Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+                    await using var entryStream = entry.Open();
+                    await using var destinationStream = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    await entryStream.CopyToAsync(destinationStream, cancellationToken);
+                }
+            }
+            catch (InvalidDataException)
+            {
+                throw AppException.Conflict("backup_integrity_failed", "The backup media archive is corrupt or unsafe.");
+            }
+
+            return new PreparedMediaRestore(tempRoot, Directory.Exists(mediaRoot) ? mediaRoot : null);
+        }
+        catch
+        {
+            try
+            {
+                if (Directory.Exists(tempRoot))
+                {
+                    Directory.Delete(tempRoot, recursive: true);
+                }
+            }
+            catch
+            {
+                // Preserve the original restore failure.
+            }
+
+            throw;
+        }
+    }
+
+    private static void ApplyPreparedMedia(string databaseDirectory, PreparedMediaRestore prepared)
+    {
+        var mediaDirectory = Path.Combine(databaseDirectory, "media");
+        var oldMediaDirectory = Path.Combine(databaseDirectory, $".media-restore-old-{Guid.NewGuid():N}");
+        var movedExisting = false;
+        if (Directory.Exists(mediaDirectory))
+        {
+            Directory.Move(mediaDirectory, oldMediaDirectory);
+            movedExisting = true;
+        }
+
+        try
+        {
+            if (prepared.MediaDirectory is not null)
+            {
+                Directory.Move(prepared.MediaDirectory, mediaDirectory);
+            }
+        }
+        catch
+        {
+            if (!Directory.Exists(mediaDirectory) && movedExisting && Directory.Exists(oldMediaDirectory))
+            {
+                try { Directory.Move(oldMediaDirectory, mediaDirectory); } catch { /* preserve original failure */ }
+            }
+
+            throw;
+        }
+
+        if (movedExisting && Directory.Exists(oldMediaDirectory))
+        {
+            try { Directory.Delete(oldMediaDirectory, recursive: true); } catch { /* cleanup best effort */ }
+        }
+    }
+
     private static void BuildChunkNonce(byte[] nonceBase, long chunkIndex, byte[] nonce)
     {
         nonceBase.CopyTo(nonce, 0);
@@ -666,6 +900,8 @@ public sealed class BackupService : IBackupService
             nonce[8 + index] ^= (byte)(chunkIndex >> (8 * index));
         }
     }
+
+    private sealed record PreparedMediaRestore(string TempRoot, string? MediaDirectory);
 
     private static BackupHistoryDto ToDto(BackupHistory item)
     {

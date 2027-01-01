@@ -68,7 +68,7 @@ Totals: **Core 14, Catalog 10, Inventory 8, Sales 6, Purchasing 4, Parties 4, Fi
 **Seed data:** `en` (English, LTR), `ur` (Urdu, RTL), `sd` (Sindhi, RTL). No audit or soft-delete columns; languages are reference data.
 
 ### `LocalizedResources`
-**Base:** `AuditableEntity` — store-defined override of a UI/validation/receipt string per language.
+**Base:** `AuditableEntity` - store-defined override of a UI/validation/receipt string per language; administered through `GET/POST /api/localization/resources` (`settings.manage`) and loaded after sign-in through `GET /api/localization/overrides` (`auth.session`), with inactive rows retained and ignored and precedence requested-language override -> requested catalog -> default-language override -> default catalog.
 **Columns:** `StoreId` Guid, `LanguageCode` string, `ResourceNamespace` string (`Common`), `ResourceKey` string, `Value` string, `Description` string?, `IsActive` bool.
 **Keys/indexes:** unique `(StoreId, LanguageCode, ResourceNamespace, ResourceKey)`; index `(StoreId, LanguageCode)`.
 
@@ -150,7 +150,7 @@ Totals: **Core 14, Catalog 10, Inventory 8, Sales 6, Purchasing 4, Parties 4, Fi
 **Checks:** `IsExpiryTracked = 0 OR IsBatchTracked = 1`; `TaxRateBasisPoints BETWEEN 0 AND 10000`.
 
 ### `ProductTranslations`
-**Base:** `AuditableEntity` — localized product name and search keywords; `Product.Name` is the fallback.
+**Base:** `AuditableEntity` - localized product name and search keywords used for active-language display/search; `Product.Name` is the fallback. Saved through product save translations; configured language codes are validated, duplicate codes rejected, and a blank name deletes that translation on update.
 **Columns:** `ProductId` Guid, `LanguageCode` string (FK), `Name` string, `ShortName` string?, `Description` string?, `Keywords` string?, `IsActive` bool.
 **Keys/indexes:** unique `(ProductId, LanguageCode)`; index `(LanguageCode, Name)` for localized search.
 
@@ -173,7 +173,7 @@ Totals: **Core 14, Catalog 10, Inventory 8, Sales 6, Purchasing 4, Parties 4, Fi
 **Checks:** `AmountPaisa >= 0`; `EffectiveToUtc IS NULL OR EffectiveToUtc > EffectiveFromUtc`.
 
 ### `ProductImages`
-**Base:** `AuditableEntity` — metadata for an image stored outside the database in the application's media directory.
+**Base:** `AuditableEntity` - metadata for a validated local product image stored outside the database under the SQLite database directory at `media/{storeN}/{productN}/{imageIdN}.{ext}` (never a raw client path). API accepts base64 JPEG/PNG/WebP up to 2 MB, validates declared type plus magic signature, computes SHA-256 integrity and enforces one primary image by clearing the prior primary before save; deletion removes the row then file. Reads require `catalog.view`/writes `catalog.manage`.
 **Columns:** `ProductId` Guid, `RelativePath` string, `ContentType` string, `ByteSize` long, `Sha256` string (64 hex characters), `AltText` string?, `SortOrder` int, `IsPrimary` bool.
 **Keys/indexes:** filtered unique `(ProductId)` where `IsPrimary = 1`.
 **Checks:** `ByteSize > 0`; `length(Sha256) = 64`.
@@ -225,7 +225,7 @@ Totals: **Core 14, Catalog 10, Inventory 8, Sales 6, Purchasing 4, Parties 4, Fi
 
 ### `StockTransfers`
 **Base:** `AuditableEntity` — inter-branch transfer. Dispatch removes source stock; receipt adds destination stock.
-**Columns:** `StoreId` Guid, `DocumentNumber` string, `FromBranchId` Guid, `ToBranchId` Guid, `TransferDateUtc` DateTimeOffset, `Status` enum `TransferStatus` (`Draft`/`InTransit`/`Received`/`Cancelled`), `DispatchedAtUtc` DateTimeOffset?, `DispatchedByUserId` Guid?, `ReceivedAtUtc` DateTimeOffset?, `ReceivedByUserId` Guid?, `Notes` string?.
+**Columns:** `StoreId` Guid, `DocumentNumber` string, `FromBranchId` Guid, `ToBranchId` Guid, `TransferDateUtc` DateTimeOffset, `Status` enum `TransferStatus` (`Draft`/`InTransit`/`Partial`/`Received`/`Cancelled`; `Partial` was added without a schema migration using existing enum storage), `DispatchedAtUtc` DateTimeOffset?, `DispatchedByUserId` Guid?, `ReceivedAtUtc` DateTimeOffset?, `ReceivedByUserId` Guid?, `Notes` string?. Per-line received/remaining quantities are derived from `TransferIn`/`TransferOut` movements, and `ReceivedAtUtc`/`ReceivedByUserId` are set only on full receipt.
 **Keys/indexes:** unique `(StoreId, DocumentNumber)`; indexes `(FromBranchId, TransferDateUtc)`, `(ToBranchId, TransferDateUtc)`, `Status`.
 **Checks:** `FromBranchId <> ToBranchId`.
 **Protection:** non-draft transfers cannot be deleted.
@@ -417,6 +417,7 @@ Totals: **Core 14, Catalog 10, Inventory 8, Sales 6, Purchasing 4, Parties 4, Fi
 **Base:** `Entity` — backup/restore audit record.
 **Columns:** `StoreId` Guid, `BackupType` enum `BackupType` (`Manual`/`Scheduled`/`PreMigration`/`PreRestore`), `FileName` string, `RelativePath` string, `SizeBytes` long, `Sha256` string, `Status` enum `BackupStatus` (`Started`/`Completed`/`Failed`/`Verified`), `StartedAtUtc` DateTimeOffset, `CompletedAtUtc` DateTimeOffset?, `CreatedByUserId` Guid?, `Error` string?.
 **Keys/indexes:** `(StoreId, StartedAtUtc)`.
+**Media sidecar:** Each backup also writes `<RelativePath>.media`, a ZIP archive of the database directory's `media/` product-image tree (AES-256-GCM encrypted when `Backup:EncryptionKey` is configured). The sidecar path is derived rather than stored in a new column; retention/failed backup cleanup deletes both files and restore validates/extracts the archive before swapping the media tree.
 
 ### `SyncQueue`
 **Base:** `Entity` — outbox of local changes for the future cloud sync service. Not used in the offline-first initial milestone.
@@ -617,7 +618,7 @@ The EF Core `SaveChanges` pipeline additionally rejects `Deleted` state for `Sal
 
 1. **Final chart of accounts and tax accounts** - working system accounts `1000`-`6400` are seeded, including `4300` Purchase Price Variance and `5200` Cash Over/Short; final codes/classification and VAT/tax accounts still need store/accountant sign-off.
 2. **Tax scope** - per-product `TaxRateBasisPoints` exists (0-10000 bp) and line tax is computed per line on discounted net amounts. Implemented working default is tax-exclusive retail pricing and non-recoverable purchase tax capitalized into inventory carrying cost; whether prices are tax-inclusive or tax is recoverable remains open. Confirm with the store's tax registration.
-3. **Inventory and reversal documents** - purchase returns (including negotiated credits and selected-batch relief), manual stock adjustments (increase/decrease/damage/expiry), physical stock count reconciliation, inter-branch transfers (`1210` in-transit accounting with batch propagation), standalone payment reversal, expense reversal, supplier refund payments on purchase returns, purchase-return reversal, batch/expiry FEFO workflows, durable receipt templates/print jobs, device registration, notification logs, stock/slow-moving/expiry reports and verified/scheduled/encrypted backup with retention are implemented and tested against the existing tables. In-transit transfer cancellation/return and partial receipt, product images, product/resource translations and cloud sync remain deferred. See `DECISIONS.md`/`BUSINESS_RULES.md`.
+3. **Inventory and reversal documents** - purchase returns (including negotiated credits and selected-batch relief), manual stock adjustments (increase/decrease/damage/expiry), physical stock count reconciliation, inter-branch transfers (`1210` in-transit accounting with batch propagation, partial receipt and draft/in-transit cancellation restoring source stock/journal), standalone payment reversal, expense reversal, supplier refund payments on purchase returns, purchase-return reversal, batch/expiry FEFO workflows, durable receipt templates/print jobs, device registration, notification logs, stock/slow-moving/expiry reports, product images, product translations, effective-dated price-type history, localized-resource overrides and verified/scheduled/encrypted backup with retention and matching media archive restore are implemented and tested against the existing tables with no new schema migration. Cloud sync remains deferred. See `DECISIONS.md`/`BUSINESS_RULES.md`.
 4. **Password/PIN hashing** - password hashing uses ASP.NET Core Identity `PasswordHasher<User>` (PBKDF2) with no plaintext or universal password. PIN login/hashing remains deferred.
 5. **Sync tables** are designed but unused until the cloud-sync milestone; PostgreSQL schema translation and conflict handling are future work.
 6. **Reporting views/materialized summaries** are intentionally absent from the first migration; report queries are implemented in `ReportService` against transactional tables as needed rather than speculative denormalization.

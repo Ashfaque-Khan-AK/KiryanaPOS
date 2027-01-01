@@ -125,6 +125,10 @@
                               </ComboBox.ItemTemplate>
                             </ComboBox>
                             <TextBlock Text="{Binding UnitPriceText}" Classes="muted" />
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4">
+                              <loc:LocalizedText Grid.Column="0" Key="Pos.OverridePrice" Classes="muted" VerticalAlignment="Center" />
+                              <TextBox Grid.Column="1" Text="{Binding UnitPriceOverrideText, Mode=TwoWay}" MinHeight="28" Padding="5,2" />
+                            </Grid>
                             <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding CanConvertByPrice}">
                               <loc:LocalizedText Key="Pos.AmountToConvert" Classes="muted" VerticalAlignment="Center" />
                               <TextBox Text="{Binding AmountToConvertText, Mode=TwoWay}" MinWidth="72" Width="82" />

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using KiryanaPOS.Application.Abstractions;
 using KiryanaPOS.Application.Common;
 using KiryanaPOS.Contracts.Catalog;
@@ -179,6 +180,23 @@ public sealed class CatalogService : ICatalogService
         var balances = await _db.StockBalances
             .Where(balance => balance.BranchId == context.Branch.Id && productIds.Contains(balance.ProductId))
             .ToDictionaryAsync(balance => balance.ProductId, cancellationToken);
+        var translations = await _db.ProductTranslations
+            .Where(item => productIds.Contains(item.ProductId))
+            .OrderBy(item => item.LanguageCode)
+            .ToListAsync(cancellationToken);
+        var translationsByProduct = translations
+            .GroupBy(item => item.ProductId)
+            .ToDictionary(
+                group => group.Key,
+                group => (IReadOnlyList<ProductTranslationDto>)group
+                    .Select(item => new ProductTranslationDto(
+                        item.LanguageCode,
+                        item.Name,
+                        item.ShortName,
+                        item.Description,
+                        item.Keywords,
+                        item.IsActive))
+                    .ToList());
 
         var result = new List<ProductDto>(products.Count);
         foreach (var product in products)
@@ -218,7 +236,8 @@ public sealed class CatalogService : ICatalogService
                 units.GetValueOrDefault(product.BaseUnitId)?.Name ?? "Unit",
                 units.GetValueOrDefault(product.BaseUnitId)?.Symbol ?? string.Empty,
                 product.IsBatchTracked,
-                product.IsExpiryTracked));
+                product.IsExpiryTracked,
+                translationsByProduct.GetValueOrDefault(product.Id)));
         }
 
         return result;
@@ -271,10 +290,31 @@ public sealed class CatalogService : ICatalogService
         var initialBarcode = request.Barcode?.Trim();
         if (initialBarcode?.Length > 64)
             throw AppException.Validation("barcode_invalid", "Barcode cannot exceed 64 characters.");
+        var translations = NormalizeTranslations(request.Translations);
 
         await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
         var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
         var now = DateTimeOffset.UtcNow;
+        if (translations is not null)
+        {
+            var languageCodes = await _db.Languages
+                .Select(item => item.Code)
+                .ToListAsync(cancellationToken);
+            var languageMap = languageCodes
+                .GroupBy(code => code.ToLowerInvariant())
+                .ToDictionary(group => group.Key, group => group.First());
+            foreach (var translation in translations)
+            {
+                if (!languageMap.ContainsKey(translation.LanguageCode))
+                {
+                    throw AppException.Validation("product_translation_language_invalid", $"Language '{translation.LanguageCode}' is not configured.");
+                }
+            }
+
+            translations = translations
+                .Select(item => item with { LanguageCode = languageMap[item.LanguageCode] })
+                .ToList();
+        }
 
         var unit = await _db.Units.FirstOrDefaultAsync(item => item.Id == request.BaseUnitId && item.IsActive, cancellationToken)
                    ?? throw AppException.Validation("unit_invalid", "Select an active base unit.");
@@ -350,6 +390,25 @@ public sealed class CatalogService : ICatalogService
                 RowVersion = 1
             };
             _db.Products.Add(product);
+            if (translations is not null)
+            {
+                foreach (var translation in translations.Where(item => item.Name.Length > 0))
+                {
+                    _db.ProductTranslations.Add(new ProductTranslation
+                    {
+                        ProductId = product.Id,
+                        LanguageCode = translation.LanguageCode,
+                        Name = translation.Name,
+                        ShortName = translation.ShortName,
+                        Description = translation.Description,
+                        Keywords = translation.Keywords,
+                        IsActive = translation.IsActive,
+                        CreatedAtUtc = now,
+                        CreatedByUserId = context.Operator.Id,
+                        RowVersion = 1
+                    });
+                }
+            }
 
             var productUnit = new ProductUnit
             {
@@ -547,6 +606,53 @@ public sealed class CatalogService : ICatalogService
 
             product.UpdatedAtUtc = now;
             product.UpdatedByUserId = context.Operator.Id;
+            if (translations is not null)
+            {
+                var existingTranslations = await _db.ProductTranslations
+                    .Where(item => item.ProductId == product.Id)
+                    .ToListAsync(cancellationToken);
+                foreach (var translation in translations)
+                {
+                    var existing = existingTranslations.FirstOrDefault(item =>
+                        string.Equals(item.LanguageCode, translation.LanguageCode, StringComparison.OrdinalIgnoreCase));
+                    if (translation.Name.Length == 0)
+                    {
+                        if (existing is not null)
+                        {
+                            _db.ProductTranslations.Remove(existing);
+                        }
+
+                        continue;
+                    }
+
+                    if (existing is null)
+                    {
+                        _db.ProductTranslations.Add(new ProductTranslation
+                        {
+                            ProductId = product.Id,
+                            LanguageCode = translation.LanguageCode,
+                            Name = translation.Name,
+                            ShortName = translation.ShortName,
+                            Description = translation.Description,
+                            Keywords = translation.Keywords,
+                            IsActive = translation.IsActive,
+                            CreatedAtUtc = now,
+                            CreatedByUserId = context.Operator.Id,
+                            RowVersion = 1
+                        });
+                    }
+                    else
+                    {
+                        existing.Name = translation.Name;
+                        existing.ShortName = translation.ShortName;
+                        existing.Description = translation.Description;
+                        existing.Keywords = translation.Keywords;
+                        existing.IsActive = translation.IsActive;
+                        existing.UpdatedAtUtc = now;
+                        existing.UpdatedByUserId = context.Operator.Id;
+                    }
+                }
+            }
 
             var balance = await _db.StockBalances.FirstOrDefaultAsync(
                 item => item.BranchId == context.Branch.Id && item.ProductId == product.Id,
@@ -812,5 +918,461 @@ public sealed class CatalogService : ICatalogService
         await _db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new ProductBarcodeDto(entity.Id, entity.ProductUnitId, entity.Barcode, entity.BarcodeType.ToString(), entity.IsPrimary, entity.IsActive);
+    }
+
+    public async Task<IReadOnlyList<ProductPriceDto>> GetProductPricesAsync(Guid productId, CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var productExists = await _db.Products.AnyAsync(
+            item => item.Id == productId && item.StoreId == context.Store.Id && !item.IsDeleted,
+            cancellationToken);
+        if (!productExists)
+        {
+            throw AppException.NotFound("Product was not found.");
+        }
+
+        var prices = await _db.ProductPrices
+            .Where(item => item.ProductId == productId)
+            .OrderBy(item => item.PriceType)
+            .ThenByDescending(item => item.EffectiveFromUtc)
+            .ToListAsync(cancellationToken);
+        if (prices.Count == 0)
+        {
+            return [];
+        }
+
+        var productUnits = await _db.ProductUnits
+            .Where(item => item.ProductId == productId)
+            .ToDictionaryAsync(item => item.Id, cancellationToken);
+        var unitIds = productUnits.Values.Select(item => item.UnitId).Distinct().ToList();
+        var units = await _db.Units
+            .Where(item => unitIds.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, cancellationToken);
+        return prices.Select(price =>
+        {
+            productUnits.TryGetValue(price.ProductUnitId, out var productUnit);
+            var unit = productUnit is null ? null : units.GetValueOrDefault(productUnit.UnitId);
+            return new ProductPriceDto(
+                price.Id,
+                price.ProductId,
+                price.ProductUnitId,
+                unit?.Name ?? "Unit",
+                unit?.Symbol ?? string.Empty,
+                price.PriceType.ToString(),
+                price.AmountPaisa,
+                price.EffectiveFromUtc,
+                price.EffectiveToUtc,
+                price.IsActive);
+        }).ToList();
+    }
+
+    public async Task<ProductPriceDto> SaveProductPriceAsync(Guid productId, SaveProductPriceRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.AmountPaisa < 0)
+        {
+            throw AppException.Validation("price_invalid", "Price cannot be negative.");
+        }
+
+        var priceType = (request.PriceType ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "retail" => PriceType.Retail,
+            "wholesale" => PriceType.Wholesale,
+            "minimumsale" => PriceType.MinimumSale,
+            "purchasereference" => PriceType.PurchaseReference,
+            _ => throw AppException.Validation("price_type_invalid", "Select a supported price type.")
+        };
+
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        var product = await _db.Products.FirstOrDefaultAsync(
+            item => item.Id == productId && item.StoreId == context.Store.Id && !item.IsDeleted,
+            cancellationToken) ?? throw AppException.NotFound("Product was not found.");
+        var productUnit = await _db.ProductUnits.FirstOrDefaultAsync(
+            item => item.Id == request.ProductUnitId && item.ProductId == product.Id,
+            cancellationToken) ?? throw AppException.NotFound("Product unit was not found.");
+        var unit = await _db.Units.FirstAsync(item => item.Id == productUnit.UnitId, cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        var prices = await _db.ProductPrices
+            .Where(item => item.ProductUnitId == productUnit.Id && item.PriceType == priceType)
+            .OrderByDescending(item => item.EffectiveFromUtc)
+            .ToListAsync(cancellationToken);
+        var current = prices.FirstOrDefault(item => item.IsActive);
+        if (current is not null && current.AmountPaisa == request.AmountPaisa)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return new ProductPriceDto(
+                current.Id,
+                current.ProductId,
+                current.ProductUnitId,
+                unit.Name,
+                unit.Symbol,
+                current.PriceType.ToString(),
+                current.AmountPaisa,
+                current.EffectiveFromUtc,
+                current.EffectiveToUtc,
+                current.IsActive);
+        }
+
+        var latestFrom = prices.Count == 0 ? DateTimeOffset.MinValue : prices.Max(item => item.EffectiveFromUtc);
+        var effectiveFrom = now > latestFrom ? now : latestFrom.AddTicks(1);
+        foreach (var previous in prices.Where(item => item.IsActive))
+        {
+            previous.IsActive = false;
+            previous.EffectiveToUtc = effectiveFrom;
+            previous.UpdatedAtUtc = now;
+            previous.UpdatedByUserId = context.Operator.Id;
+        }
+
+        var entity = new ProductPrice
+        {
+            ProductId = product.Id,
+            ProductUnitId = productUnit.Id,
+            PriceType = priceType,
+            AmountPaisa = request.AmountPaisa,
+            EffectiveFromUtc = effectiveFrom,
+            IsActive = true,
+            CreatedAtUtc = now,
+            CreatedByUserId = context.Operator.Id,
+            RowVersion = 1
+        };
+        _db.ProductPrices.Add(entity);
+        PostingSupport.AddAudit(_db, context, "product.price_saved", nameof(ProductPrice), entity.Id,
+            $"{product.Sku} / {unit.Name} / {priceType}: {request.AmountPaisa}");
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new ProductPriceDto(entity.Id, entity.ProductId, entity.ProductUnitId, unit.Name, unit.Symbol,
+            entity.PriceType.ToString(), entity.AmountPaisa, entity.EffectiveFromUtc, entity.EffectiveToUtc, entity.IsActive);
+    }
+
+    public async Task<IReadOnlyList<ProductImageDto>> GetProductImagesAsync(Guid productId, CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        await EnsureProductExistsAsync(context.Store.Id, productId, cancellationToken);
+        return await _db.ProductImages
+            .Where(item => item.ProductId == productId)
+            .OrderByDescending(item => item.IsPrimary)
+            .ThenBy(item => item.SortOrder)
+            .ThenBy(item => item.Id)
+            .Select(item => ToDto(item))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<ProductImageDto> SaveProductImageAsync(
+        Guid productId,
+        SaveProductImageRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var contentType = (request.ContentType ?? string.Empty).Trim().ToLowerInvariant();
+        if (contentType is not ("image/jpeg" or "image/png" or "image/webp"))
+        {
+            throw AppException.Validation("product_image_invalid", "Only JPEG, PNG and WebP product images are supported.");
+        }
+
+        byte[] content;
+        try
+        {
+            content = Convert.FromBase64String(request.Base64Content ?? string.Empty);
+        }
+        catch (FormatException)
+        {
+            throw AppException.Validation("product_image_invalid", "Product image content is not valid base64 data.");
+        }
+
+        const int maxImageBytes = 2 * 1024 * 1024;
+        if (content.Length is < 1 or > maxImageBytes)
+        {
+            throw AppException.Validation("product_image_invalid", "Product image must be at least 1 byte and no larger than 2 MB.");
+        }
+
+        if (!HasValidImageSignature(contentType, content))
+        {
+            throw AppException.Validation("product_image_invalid", "Product image content does not match the declared image type.");
+        }
+
+        var altText = string.IsNullOrWhiteSpace(request.AltText) ? null : request.AltText.Trim();
+        if (altText?.Length > 256)
+        {
+            throw AppException.Validation("product_image_invalid", "Image alt text must be at most 256 characters.");
+        }
+
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        await EnsureProductExistsAsync(context.Store.Id, productId, cancellationToken);
+        var existing = await _db.ProductImages
+            .Where(item => item.ProductId == productId)
+            .OrderBy(item => item.SortOrder)
+            .ToListAsync(cancellationToken);
+        var makePrimary = request.IsPrimary || existing.Count == 0;
+        if (makePrimary && existing.Any(item => item.IsPrimary))
+        {
+            foreach (var previous in existing.Where(item => item.IsPrimary))
+            {
+                previous.IsPrimary = false;
+                previous.UpdatedAtUtc = DateTimeOffset.UtcNow;
+                previous.UpdatedByUserId = context.Operator.Id;
+            }
+
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+
+        var extension = contentType switch
+        {
+            "image/png" => "png",
+            "image/webp" => "webp",
+            _ => "jpg"
+        };
+        var imageId = Guid.NewGuid();
+        var relativePath = $"media/{context.Store.Id:N}/{productId:N}/{imageId:N}.{extension}";
+        var fullPath = ResolveMediaFilePath(relativePath);
+        var directory = Path.GetDirectoryName(fullPath)
+            ?? throw AppException.Conflict("product_image_storage_failed", "The product image directory could not be resolved.");
+        Directory.CreateDirectory(directory);
+        var temporaryPath = fullPath + ".tmp-" + Guid.NewGuid().ToString("N");
+        var committed = false;
+        try
+        {
+            await File.WriteAllBytesAsync(temporaryPath, content, cancellationToken);
+            File.Move(temporaryPath, fullPath, overwrite: true);
+            var now = DateTimeOffset.UtcNow;
+            var entity = new ProductImage
+            {
+                Id = imageId,
+                ProductId = productId,
+                RelativePath = relativePath,
+                ContentType = contentType,
+                ByteSize = content.Length,
+                Sha256 = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant(),
+                AltText = altText,
+                SortOrder = existing.Count == 0 ? 0 : existing.Max(item => item.SortOrder) + 1,
+                IsPrimary = makePrimary,
+                CreatedAtUtc = now,
+                CreatedByUserId = context.Operator.Id
+            };
+            _db.ProductImages.Add(entity);
+            PostingSupport.AddAudit(
+                _db,
+                context,
+                "product.image_saved",
+                nameof(ProductImage),
+                entity.Id,
+                $"{productId:N} · {contentType} · {content.Length} bytes · primary={entity.IsPrimary}");
+            await _db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            committed = true;
+            return ToDto(entity);
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+            {
+                File.Delete(temporaryPath);
+            }
+
+            if (!committed && File.Exists(fullPath))
+            {
+                File.Delete(fullPath);
+            }
+        }
+    }
+
+    public async Task<ProductImageContentDto> GetProductImageContentAsync(
+        Guid productId,
+        Guid imageId,
+        CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        await EnsureProductExistsAsync(context.Store.Id, productId, cancellationToken);
+        var image = await _db.ProductImages.FirstOrDefaultAsync(
+            item => item.Id == imageId && item.ProductId == productId,
+            cancellationToken) ?? throw AppException.NotFound("Product image was not found.");
+        var fullPath = ResolveMediaFilePath(image.RelativePath);
+        if (!File.Exists(fullPath))
+        {
+            throw AppException.NotFound("Product image file was not found.");
+        }
+
+        var content = await File.ReadAllBytesAsync(fullPath, cancellationToken);
+        var hash = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
+        if (!string.Equals(hash, image.Sha256, StringComparison.OrdinalIgnoreCase))
+        {
+            throw AppException.Conflict("product_image_integrity_failed", "Product image failed integrity verification.");
+        }
+
+        return new ProductImageContentDto(content, image.ContentType, image.Sha256);
+    }
+
+    public async Task<ProductImageDto> SetPrimaryProductImageAsync(
+        Guid productId,
+        Guid imageId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        await EnsureProductExistsAsync(context.Store.Id, productId, cancellationToken);
+        var images = await _db.ProductImages
+            .Where(item => item.ProductId == productId)
+            .ToListAsync(cancellationToken);
+        var target = images.FirstOrDefault(item => item.Id == imageId)
+            ?? throw AppException.NotFound("Product image was not found.");
+        if (images.Any(item => item.IsPrimary && item.Id != imageId))
+        {
+            var now = DateTimeOffset.UtcNow;
+            foreach (var previous in images.Where(item => item.IsPrimary && item.Id != imageId))
+            {
+                previous.IsPrimary = false;
+                previous.UpdatedAtUtc = now;
+                previous.UpdatedByUserId = context.Operator.Id;
+            }
+
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+
+        if (!target.IsPrimary)
+        {
+            target.IsPrimary = true;
+            target.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            target.UpdatedByUserId = context.Operator.Id;
+            PostingSupport.AddAudit(_db, context, "product.image_primary", nameof(ProductImage), target.Id, productId.ToString("N"));
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return ToDto(target);
+    }
+
+    public async Task DeleteProductImageAsync(Guid productId, Guid imageId, CancellationToken cancellationToken = default)
+    {
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        await EnsureProductExistsAsync(context.Store.Id, productId, cancellationToken);
+        var image = await _db.ProductImages.FirstOrDefaultAsync(
+            item => item.Id == imageId && item.ProductId == productId,
+            cancellationToken) ?? throw AppException.NotFound("Product image was not found.");
+        var relativePath = image.RelativePath;
+        _db.ProductImages.Remove(image);
+        PostingSupport.AddAudit(_db, context, "product.image_deleted", nameof(ProductImage), image.Id, $"{productId:N} · {relativePath}");
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        try
+        {
+            var fullPath = ResolveMediaFilePath(relativePath);
+            if (File.Exists(fullPath))
+            {
+                File.Delete(fullPath);
+            }
+        }
+        catch (IOException)
+        {
+            // The database record is already removed; an orphaned local image file is harmless.
+        }
+    }
+
+    private async Task EnsureProductExistsAsync(Guid storeId, Guid productId, CancellationToken cancellationToken)
+    {
+        var exists = await _db.Products.AnyAsync(
+            item => item.Id == productId && item.StoreId == storeId && !item.IsDeleted,
+            cancellationToken);
+        if (!exists)
+        {
+            throw AppException.NotFound("Product was not found.");
+        }
+    }
+
+    private string ResolveMediaFilePath(string relativePath)
+    {
+        var databasePath = _db.Database.GetDbConnection().DataSource;
+        var databaseDirectory = string.IsNullOrWhiteSpace(databasePath)
+            || databasePath.Equals(":memory:", StringComparison.OrdinalIgnoreCase)
+                ? AppContext.BaseDirectory
+                : Path.GetDirectoryName(Path.GetFullPath(databasePath)) ?? AppContext.BaseDirectory;
+        var mediaRoot = Path.GetFullPath(Path.Combine(databaseDirectory, "media"))
+            + Path.DirectorySeparatorChar;
+        var fullPath = Path.GetFullPath(Path.Combine(databaseDirectory, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+        if (!fullPath.StartsWith(mediaRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            throw AppException.Validation("product_image_path_invalid", "Product image path is outside the media directory.");
+        }
+
+        return fullPath;
+    }
+
+    private static bool HasValidImageSignature(string contentType, byte[] content) => contentType switch
+    {
+        "image/jpeg" => content.Length >= 3 && content[0] == 0xFF && content[1] == 0xD8 && content[2] == 0xFF,
+        "image/png" => content.Length >= 8 && content[0] == 0x89 && content[1] == 0x50 && content[2] == 0x4E
+            && content[3] == 0x47 && content[4] == 0x0D && content[5] == 0x0A && content[6] == 0x1A && content[7] == 0x0A,
+        "image/webp" => content.Length >= 12
+            && content[0] == (byte)'R' && content[1] == (byte)'I' && content[2] == (byte)'F' && content[3] == (byte)'F'
+            && content[8] == (byte)'W' && content[9] == (byte)'E' && content[10] == (byte)'B' && content[11] == (byte)'P',
+        _ => false
+    };
+
+    private static ProductImageDto ToDto(ProductImage item) => new(
+        item.Id,
+        item.ProductId,
+        item.RelativePath,
+        item.ContentType,
+        item.ByteSize,
+        item.Sha256,
+        item.AltText,
+        item.SortOrder,
+        item.IsPrimary);
+
+    private static List<SaveProductTranslationRequest>? NormalizeTranslations(
+        IReadOnlyList<SaveProductTranslationRequest>? input)
+    {
+        if (input is null)
+        {
+            return null;
+        }
+
+        if (input.Count > 10)
+        {
+            throw AppException.Validation("product_translation_invalid", "Too many product translations were supplied.");
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<SaveProductTranslationRequest>(input.Count);
+        foreach (var item in input)
+        {
+            if (item is null)
+            {
+                throw AppException.Validation("product_translation_invalid", "Product translation data is invalid.");
+            }
+
+            var language = (item.LanguageCode ?? string.Empty).Trim().ToLowerInvariant();
+            if (language.Length is < 2 or > 8
+                || language.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '-')
+                || !seen.Add(language))
+            {
+                throw AppException.Validation("product_translation_language_invalid", "Provide unique valid language codes for product translations.");
+            }
+
+            var name = (item.Name ?? string.Empty).Trim();
+            var shortName = CleanText(item.ShortName);
+            var description = CleanText(item.Description);
+            var keywords = CleanText(item.Keywords);
+            if (name.Length > 200 || shortName?.Length > 100 || description?.Length > 1000 || keywords?.Length > 256)
+            {
+                throw AppException.Validation("product_translation_invalid", "A product translation value is too long.");
+            }
+
+            if (name.Length == 0 && (shortName is not null || description is not null || keywords is not null))
+            {
+                throw AppException.Validation("product_translation_invalid", "A translated product name is required when translation details are provided.");
+            }
+
+            result.Add(new SaveProductTranslationRequest(language, name, shortName, description, keywords, item.IsActive));
+        }
+
+        return result;
+    }
+
+    private static string? CleanText(string? value)
+    {
+        var trimmed = value?.Trim();
+        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
     }
 }

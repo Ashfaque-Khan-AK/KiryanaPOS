@@ -26,7 +26,28 @@ public sealed record StockTransferRow(
     string CostText,
     string StatusText,
     bool CanDispatch,
-    bool CanReceive);
+    bool CanReceive,
+    bool CanCancel,
+    IReadOnlyList<StockTransferItemDto> Items);
+
+public sealed partial class TransferReceiveRow : ObservableObject
+{
+    public TransferReceiveRow(StockTransferItemDto item)
+    {
+        ItemId = item.Id;
+        RemainingMilli = item.RemainingQuantityMilli;
+        Label = $"{item.ProductName} · {Formatters.QuantityWithUnit(item.RemainingQuantityMilli, item.UnitName)}"
+            + (string.IsNullOrWhiteSpace(item.BatchNumber) ? string.Empty : $" [{item.BatchNumber}]");
+        _receiveQuantityText = Formatters.InputQuantity(item.RemainingQuantityMilli);
+    }
+
+    public Guid ItemId { get; }
+    public long RemainingMilli { get; }
+    public string Label { get; }
+
+    [ObservableProperty]
+    private string _receiveQuantityText;
+}
 
 public sealed partial class StockCountDraftRow : ObservableObject
 {
@@ -62,6 +83,7 @@ public partial class InventoryViewModel : PageViewModel
     public ObservableCollection<StockCountDraftRow> CountLines { get; } = [];
     public ObservableCollection<BranchOptionDto> TransferBranches { get; } = [];
     public ObservableCollection<StockTransferRow> Transfers { get; } = [];
+    public ObservableCollection<TransferReceiveRow> TransferReceiveLines { get; } = [];
     public ObservableCollection<BatchOption> AdjustmentBatchOptions { get; } = [];
     public ObservableCollection<BatchOption> TransferBatchOptions { get; } = [];
     public ObservableCollection<BatchRow> ProductBatches { get; } = [];
@@ -97,16 +119,20 @@ public partial class InventoryViewModel : PageViewModel
     [ObservableProperty] private bool _hasProductBatches;
     [ObservableProperty] private bool _hasExpiringBatches;
     [ObservableProperty] private bool _hasExpiredBatches;
+    [ObservableProperty] private bool _hasReceivableLines;
     [ObservableProperty] private StockTransferRow? _selectedTransfer;
 
     partial void OnSelectedTransferChanged(StockTransferRow? value)
     {
+        RebuildTransferReceiveLines(value);
         OnPropertyChanged(nameof(CanDispatchSelectedTransfer));
         OnPropertyChanged(nameof(CanReceiveSelectedTransfer));
+        OnPropertyChanged(nameof(CanCancelSelectedTransfer));
     }
 
     public bool CanDispatchSelectedTransfer => SelectedTransfer?.CanDispatch == true;
     public bool CanReceiveSelectedTransfer => SelectedTransfer?.CanReceive == true;
+    public bool CanCancelSelectedTransfer => SelectedTransfer?.CanCancel == true;
 
     public override Task LoadAsync() => RunAsync(async () =>
     {
@@ -252,6 +278,23 @@ public partial class InventoryViewModel : PageViewModel
     });
 
     [RelayCommand]
+    private Task CancelTransferAsync() => RunAsync(async () =>
+    {
+        if (SelectedTransfer is not { CanCancel: true } selected)
+        {
+            return;
+        }
+
+        var result = await Api.CancelStockTransferAsync(selected.Id);
+        await ReloadProductsAsync();
+        await ReloadMovementsAsync();
+        await ReloadBatchReportAsync();
+        await ReloadTransfersAsync();
+        ShowStatusKey("Inventory.TransferCancelled", result.DocumentNumber);
+        NotifyDataChanged();
+    });
+
+    [RelayCommand]
     private Task ReceiveTransferAsync() => RunAsync(async () =>
     {
         if (SelectedTransfer is not { CanReceive: true } selected)
@@ -267,6 +310,75 @@ public partial class InventoryViewModel : PageViewModel
         ShowStatusKey("Inventory.TransferReceived", result.DocumentNumber);
         NotifyDataChanged();
     });
+
+    [RelayCommand]
+    private Task ReceivePartialTransferAsync() => RunAsync(async () =>
+    {
+        if (SelectedTransfer is not { CanReceive: true } selected)
+        {
+            return;
+        }
+
+        var lines = new List<ReceiveStockTransferLineRequest>();
+        foreach (var row in TransferReceiveLines)
+        {
+            if (!Formatters.TryParseQuantity(row.ReceiveQuantityText, out var quantity) || quantity < 0)
+            {
+                ShowErrorKey("Inventory.TransferReceiveInvalid");
+                return;
+            }
+
+            if (quantity > row.RemainingMilli)
+            {
+                ShowErrorKey("Inventory.TransferReceiveExceeds");
+                return;
+            }
+
+            if (quantity > 0)
+            {
+                lines.Add(new ReceiveStockTransferLineRequest(row.ItemId, quantity));
+            }
+        }
+
+        if (lines.Count == 0)
+        {
+            ShowErrorKey("Inventory.TransferReceiveInvalid");
+            return;
+        }
+
+        var result = await Api.ReceiveStockTransferPartialAsync(selected.Id, new ReceiveStockTransferRequest(lines));
+        await ReloadProductsAsync();
+        await ReloadMovementsAsync();
+        await ReloadBatchReportAsync();
+        await ReloadTransfersAsync();
+        if (string.Equals(result.Status, "Partial", StringComparison.OrdinalIgnoreCase))
+        {
+            ShowStatusKey("Inventory.TransferPartiallyReceived", result.DocumentNumber);
+        }
+        else
+        {
+            ShowStatusKey("Inventory.TransferReceived", result.DocumentNumber);
+        }
+
+        NotifyDataChanged();
+    });
+
+    private void RebuildTransferReceiveLines(StockTransferRow? transfer)
+    {
+        TransferReceiveLines.Clear();
+        if (transfer is not { CanReceive: true })
+        {
+            HasReceivableLines = false;
+            return;
+        }
+
+        foreach (var item in transfer.Items.Where(item => item.RemainingQuantityMilli > 0))
+        {
+            TransferReceiveLines.Add(new TransferReceiveRow(item));
+        }
+
+        HasReceivableLines = TransferReceiveLines.Count > 0;
+    }
 
     private async Task ReloadProductsAsync()
     {
@@ -388,7 +500,13 @@ public partial class InventoryViewModel : PageViewModel
                 Formatters.Money(item.Items.Sum(line => line.TotalCostPaisa)),
                 DisplayText.Status(item.Status),
                 string.Equals(item.Status, "Draft", StringComparison.OrdinalIgnoreCase) && item.FromBranchId == _currentBranchId,
-                string.Equals(item.Status, "InTransit", StringComparison.OrdinalIgnoreCase) && item.ToBranchId == _currentBranchId));
+                (string.Equals(item.Status, "InTransit", StringComparison.OrdinalIgnoreCase)
+                 || string.Equals(item.Status, "Partial", StringComparison.OrdinalIgnoreCase))
+                && item.ToBranchId == _currentBranchId,
+                (string.Equals(item.Status, "Draft", StringComparison.OrdinalIgnoreCase)
+                 || string.Equals(item.Status, "InTransit", StringComparison.OrdinalIgnoreCase))
+                && item.FromBranchId == _currentBranchId,
+                item.Items));
         }
 
         SelectedTransfer = Transfers.FirstOrDefault(item => item.Id == selectedId);
@@ -454,6 +572,7 @@ public partial class InventoryViewModel : PageViewModel
         "Expiry" => Loc.Get("Inventory.Movement.Expiry"),
         "TransferOut" => Loc.Get("Inventory.Movement.TransferOut"),
         "TransferIn" => Loc.Get("Inventory.Movement.TransferIn"),
+        "TransferCancelled" => Loc.Get("Inventory.Movement.TransferCancelled"),
         "PurchaseReturnReversal" => Loc.Get("Inventory.Movement.PurchaseReturnReversal"),
         "StockCountGain" => Loc.Get("Inventory.Movement.StockCountGain"),
         "StockCountLoss" => Loc.Get("Inventory.Movement.StockCountLoss"),

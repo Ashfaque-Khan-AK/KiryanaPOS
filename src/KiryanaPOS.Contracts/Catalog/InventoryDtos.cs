@@ -30,8 +30,10 @@ public sealed record ProductBatchDto(
     bool IsExpired);
 public sealed record StockTransferLineRequest(Guid ProductId, long QuantityMilli, string? Notes = null, Guid? ProductBatchId = null);
 public sealed record CreateStockTransferRequest(Guid ToBranchId, IReadOnlyList<StockTransferLineRequest> Items, string? Notes = null, Guid? FromBranchId = null);
-public sealed record StockTransferItemDto(Guid Id, Guid ProductId, string ProductName, string UnitName, long QuantityMilli, long UnitCostMicroPaisa, long TotalCostPaisa, string? Notes, Guid? ProductBatchId = null, string? BatchNumber = null, DateOnly? ExpiryDate = null);
+public sealed record StockTransferItemDto(Guid Id, Guid ProductId, string ProductName, string UnitName, long QuantityMilli, long UnitCostMicroPaisa, long TotalCostPaisa, string? Notes, Guid? ProductBatchId = null, string? BatchNumber = null, DateOnly? ExpiryDate = null, long ReceivedQuantityMilli = 0, long RemainingQuantityMilli = 0);
 public sealed record StockTransferDto(Guid Id, string DocumentNumber, Guid FromBranchId, string FromBranchName, Guid ToBranchId, string ToBranchName, DateTimeOffset TransferDateUtc, string Status, DateTimeOffset? DispatchedAtUtc, DateTimeOffset? ReceivedAtUtc, string? Notes, IReadOnlyList<StockTransferItemDto> Items);
+public sealed record ReceiveStockTransferLineRequest(Guid StockTransferItemId, long QuantityMilli);
+public sealed record ReceiveStockTransferRequest(IReadOnlyList<ReceiveStockTransferLineRequest> Items);
 public sealed record StockTransferResultDto(Guid Id, string DocumentNumber, string Status, Guid FromBranchId, Guid ToBranchId, long TotalCostPaisa, DateTimeOffset? DispatchedAtUtc, DateTimeOffset? ReceivedAtUtc);
 public sealed record BranchOptionDto(Guid Id, string Code, string Name, bool IsHeadOffice);
 public sealed record InventoryBatchReportDto(IReadOnlyList<ProductBatchDto> ExpiringBatches, IReadOnlyList<ProductBatchDto> ExpiredBatches, IReadOnlyList<ProductBatchDto> AllBatches);

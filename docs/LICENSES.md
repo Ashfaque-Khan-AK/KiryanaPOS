@@ -112,9 +112,20 @@ The SQLite engine bundled by `SQLitePCLRaw.lib.e_sqlite3` / `SQLitePCLRaw.bundle
 | `xunit.extensibility.core` | 2.9.3 | Apache-2.0 | UnitTests, IntegrationTests |
 | `xunit.extensibility.execution` | 2.9.3 | Apache-2.0 | UnitTests, IntegrationTests |
 
+## Bundled fonts
+
+The desktop embeds two variable fonts from the Google Noto project for Urdu/Sindhi rendering. Both are licensed under the SIL Open Font License 1.1 (OFL-1.1), a free/open-source licence permitting commercial use and redistribution when the licence text and reserved font-name terms are preserved. Their full licence texts are bundled beside the font assets in `src/KiryanaPOS.Desktop/Assets/Fonts`.
+
+| Asset | Version/file | Licence | Source |
+|---|---|---|---|
+| `NotoNastaliqUrdu-Variable.ttf` | Google Noto Nastaliq Urdu variable font | SIL OFL 1.1 | Google Noto fonts project |
+| `NotoNaskhArabic-Variable.ttf` | Google Noto Naskh Arabic variable font | SIL OFL 1.1 | Google Noto fonts project |
+
+OFL-1.1 does not impose a fee or copyleft obligation on the application; it requires the copyright/licence notice to accompany the font files and restricts using Reserved Font Names for modified versions.
+
 ## Obligations and notes
 
-- MIT, Apache-2.0 and BSD-3-Clause all permit commercial use, modification and redistribution without licence fees. They require preserving copyright/licence notices in distributions; Apache-2.0 also includes a patent grant and notice requirements. This document is an engineering inventory, not legal advice.
+- MIT, Apache-2.0, BSD-3-Clause and SIL OFL 1.1 all permit commercial use and redistribution without licence fees. MIT/Apache/BSD require preserving copyright/licence notices in distributions; Apache-2.0 also includes a patent grant and notice requirements; OFL requires preserving the bundled font licence notices. This document is an engineering inventory, not legal advice.
 - When producing an installer or self-contained publish output, include the licence texts and third-party notices supplied by these packages. A generated `THIRD-PARTY-NOTICES` file should be added to the packaging step in a later milestone.
 - The build does not use Avalonia Plus/Pro/Enterprise, commercial UI controls, paid SDKs, paid APIs, cloud hosting or mandatory subscriptions. VS Code extension recommendation is limited to `AvaloniaTeam.vscode-avalonia`; C# Dev Kit was intentionally removed from recommendations.
 - NuGet package versions are centrally pinned in `Directory.Packages.props`; any new package must pass this licence gate before being merged (MIT/Apache-2.0/BSD-style permissive licences only, or explicit owner approval with documented cost if a requirement genuinely needs a paid tool).

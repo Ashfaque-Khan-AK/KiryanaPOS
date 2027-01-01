@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KiryanaPOS.Contracts.Catalog;
@@ -10,6 +11,9 @@ using KiryanaPOS.Desktop.Services;
 namespace KiryanaPOS.Desktop.ViewModels;
 
 public sealed record CategoryChoice(Guid? Id, string Name);
+public sealed record PriceTypeChoice(string Code, string Label);
+public sealed record ProductPriceRow(Guid Id, string Summary);
+public sealed record ProductImageRow(Guid Id, string Summary, bool IsPrimary);
 
 public sealed record ProductRow(
     Guid Id,
@@ -29,11 +33,13 @@ public partial class ProductsViewModel : PageViewModel
     private IReadOnlyList<ProductDto> _products = [];
     private BootstrapDto? _bootstrap;
     private Guid? _editingId;
+    private IReadOnlyList<ProductTranslationDto> _editingTranslations = [];
     private bool _suppressSelection;
 
     public ProductsViewModel(ApiClient api)
         : base(api)
     {
+        RebuildPriceTypes(null);
     }
 
     public override string PageTitleKey => "Products.Title";
@@ -48,6 +54,9 @@ public partial class ProductsViewModel : PageViewModel
 
     public ObservableCollection<ProductUnitAdminDto> ProductUnits { get; } = [];
     public ObservableCollection<ProductBarcodeDto> ProductBarcodes { get; } = [];
+    public ObservableCollection<ProductPriceRow> ProductPrices { get; } = [];
+    public ObservableCollection<PriceTypeChoice> PriceTypes { get; } = [];
+    public ObservableCollection<ProductImageRow> ProductImages { get; } = [];
 
     [ObservableProperty]
     private string _searchText = string.Empty;
@@ -90,6 +99,12 @@ public partial class ProductsViewModel : PageViewModel
     private string _editorName = string.Empty;
 
     [ObservableProperty]
+    private string _editorNameUr = string.Empty;
+
+    [ObservableProperty]
+    private string _editorNameSd = string.Empty;
+
+    [ObservableProperty]
     private CategoryChoice? _selectedCategory;
 
     [ObservableProperty]
@@ -112,6 +127,8 @@ public partial class ProductsViewModel : PageViewModel
         EditorDefaultPurchaseUnit = existing?.IsDefaultPurchaseUnit ?? false;
         EditorPackagingSalePrice = Formatters.InputMoney(existing?.SalePricePaisa ?? 0);
         _ = ReloadBarcodesAsync();
+        _ = LoadProductPricesAsync();
+        _ = LoadProductImagesAsync();
     }
 
     [ObservableProperty]
@@ -168,6 +185,30 @@ public partial class ProductsViewModel : PageViewModel
     [ObservableProperty]
     private string _editorOpeningExpiryDate = string.Empty;
 
+    [ObservableProperty]
+    private PriceTypeChoice? _selectedPriceType;
+
+    [ObservableProperty]
+    private string _editorPriceAmount = "0";
+
+    [ObservableProperty]
+    private ProductImageRow? _selectedProductImage;
+
+    [ObservableProperty]
+    private Bitmap? _selectedImagePreview;
+
+    [ObservableProperty]
+    private bool _hasSelectedImagePreview;
+
+    [ObservableProperty]
+    private string _editorImagePath = string.Empty;
+
+    [ObservableProperty]
+    private string _editorImageAltText = string.Empty;
+
+    [ObservableProperty]
+    private bool _editorImagePrimary;
+
     public override Task LoadAsync() => RunAsync(async () =>
     {
         await ReloadMasterDataAsync();
@@ -188,9 +229,12 @@ public partial class ProductsViewModel : PageViewModel
         _suppressSelection = false;
 
         IsNewProduct = true;
+        _editingTranslations = [];
         EditorTitle = Loc.Get("Products.NewTitle");
         EditorSku = string.Empty;
         EditorName = string.Empty;
+        EditorNameUr = string.Empty;
+        EditorNameSd = string.Empty;
         SelectedCategory = Categories.FirstOrDefault();
         SelectedBrand = Brands.FirstOrDefault();
         SelectedUnit = Units.FirstOrDefault();
@@ -212,6 +256,12 @@ public partial class ProductsViewModel : PageViewModel
         EditorDefaultPurchaseUnit = true;
         ProductUnits.Clear();
         ProductBarcodes.Clear();
+        ProductPrices.Clear();
+        ClearProductImages();
+        EditorPriceAmount = "0";
+        EditorImagePath = string.Empty;
+        EditorImageAltText = string.Empty;
+        EditorImagePrimary = false;
         EditorIsActive = true;
         IsEditorOpen = true;
     }
@@ -252,7 +302,19 @@ public partial class ProductsViewModel : PageViewModel
         var selectedCategoryId = SelectedCategory?.Id;
         var selectedUnitId = SelectedUnit?.Id;
         RebuildLookupsPreservingSelection(selectedCategoryId, selectedUnitId, SelectedBrand?.Id);
+        RebuildPriceTypes(SelectedPriceType?.Code);
+        _ = LoadProductPricesAsync();
         ProjectRows();
+    }
+
+    private void RebuildPriceTypes(string? selectedCode)
+    {
+        PriceTypes.Clear();
+        PriceTypes.Add(new PriceTypeChoice("Retail", DisplayText.PriceType("Retail")));
+        PriceTypes.Add(new PriceTypeChoice("Wholesale", DisplayText.PriceType("Wholesale")));
+        PriceTypes.Add(new PriceTypeChoice("MinimumSale", DisplayText.PriceType("MinimumSale")));
+        PriceTypes.Add(new PriceTypeChoice("PurchaseReference", DisplayText.PriceType("PurchaseReference")));
+        SelectedPriceType = PriceTypes.FirstOrDefault(item => item.Code == selectedCode) ?? PriceTypes.FirstOrDefault();
     }
 
     private async Task ReloadMasterDataAsync()
@@ -305,9 +367,7 @@ public partial class ProductsViewModel : PageViewModel
         var search = SearchText.Trim();
         if (search.Length > 0)
         {
-            query = query.Where(item =>
-                item.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
-                || item.Sku.Contains(search, StringComparison.OrdinalIgnoreCase));
+            query = query.Where(item => DisplayText.ProductMatches(item, search));
         }
 
         _suppressSelection = true;
@@ -318,7 +378,7 @@ public partial class ProductsViewModel : PageViewModel
             Products.Add(new ProductRow(
                 item.Id,
                 item.Sku,
-                item.Name,
+                DisplayText.ProductName(item),
                 item.CategoryName ?? Loc.Get("Products.Uncategorized"),
                 string.IsNullOrWhiteSpace(item.UnitSymbol) ? item.UnitName : $"{item.UnitName} ({item.UnitSymbol})",
                 Formatters.Money(item.SalePricePaisa),
@@ -336,10 +396,15 @@ public partial class ProductsViewModel : PageViewModel
     private void OpenEditor(ProductDto product)
     {
         _editingId = product.Id;
+        _editingTranslations = product.Translations ?? [];
         IsNewProduct = false;
         EditorTitle = Loc.Get("Products.EditTitle");
         EditorSku = product.Sku;
         EditorName = product.Name;
+        EditorNameUr = _editingTranslations.FirstOrDefault(item =>
+            string.Equals(item.LanguageCode, "ur", StringComparison.OrdinalIgnoreCase))?.Name ?? string.Empty;
+        EditorNameSd = _editingTranslations.FirstOrDefault(item =>
+            string.Equals(item.LanguageCode, "sd", StringComparison.OrdinalIgnoreCase))?.Name ?? string.Empty;
         SelectedCategory = Categories.FirstOrDefault(item => item.Id == product.CategoryId) ?? Categories.FirstOrDefault();
         SelectedBrand = Brands.FirstOrDefault(item => item.Id == product.BrandId) ?? Brands.FirstOrDefault();
         SelectedUnit = Units.FirstOrDefault(item => item.Id == product.BaseUnitId) ?? Units.FirstOrDefault();
@@ -354,7 +419,14 @@ public partial class ProductsViewModel : PageViewModel
         EditorIsBatchTracked = product.IsBatchTracked;
         EditorIsExpiryTracked = product.IsExpiryTracked;
         EditorIsActive = product.IsActive;
+        ProductPrices.Clear();
+        ClearProductImages();
+        EditorPriceAmount = "0";
+        EditorImagePath = string.Empty;
+        EditorImageAltText = string.Empty;
+        EditorImagePrimary = false;
         _ = LoadProductUnitsAsync(product);
+        _ = LoadProductImagesAsync();
         IsEditorOpen = true;
     }
 
@@ -402,8 +474,213 @@ public partial class ProductsViewModel : PageViewModel
             var product = _products.FirstOrDefault(item => item.Id == productId);
             if (product is not null) await LoadProductUnitsAsync(product);
             await ReloadBarcodesAsync();
+            await LoadProductPricesAsync();
+            await LoadProductImagesAsync();
             ShowStatusKey("Products.Saved", EditorSku, EditorName);
         });
+    }
+
+    [RelayCommand]
+    private async Task SavePriceAsync()
+    {
+        if (_editingId is not { } productId || SelectedPackagingUnit is null || SelectedPriceType is null)
+        {
+            return;
+        }
+
+        if (!Formatters.TryParseMoney(EditorPriceAmount, out var amount) || amount < 0)
+        {
+            ShowErrorKey("Validation.PriceInvalid");
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var productUnit = ProductUnits.FirstOrDefault(item => item.UnitId == SelectedPackagingUnit.Id);
+            if (productUnit is null)
+            {
+                ShowErrorKey("Products.SaveUnitFirst");
+                return;
+            }
+
+            await Api.SaveProductPriceAsync(productId, new SaveProductPriceRequest(productUnit.Id, SelectedPriceType.Code, amount));
+            if (SelectedPriceType.Code == "Retail" && SelectedUnit is not null && productUnit.UnitId == SelectedUnit.Id)
+            {
+                EditorSalePrice = Formatters.InputMoney(amount);
+            }
+
+            await LoadProductPricesAsync();
+            await ReloadProductsAsync();
+            ShowStatusKey("Products.PriceSaved", SelectedPriceType.Label, Formatters.Money(amount));
+        });
+    }
+
+    private async Task LoadProductPricesAsync()
+    {
+        if (_editingId is not { } productId)
+        {
+            ProductPrices.Clear();
+            return;
+        }
+
+        try
+        {
+            var prices = await Api.GetProductPricesAsync(productId);
+            ProductPrices.Clear();
+            foreach (var price in prices)
+            {
+                var unit = string.IsNullOrWhiteSpace(price.UnitSymbol)
+                    ? price.UnitName
+                    : $"{price.UnitName} ({price.UnitSymbol})";
+                var from = price.EffectiveFromUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+                var to = price.EffectiveToUtc is { } until
+                    ? until.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+                    : Loc.Get("Products.CurrentPrice");
+                ProductPrices.Add(new ProductPriceRow(
+                    price.Id,
+                    $"{DisplayText.PriceType(price.PriceType)} / {unit}: {Formatters.Money(price.AmountPaisa)} ({from} - {to})"));
+            }
+        }
+        catch (Exception exception)
+        {
+            ShowError(exception);
+        }
+    }
+
+    partial void OnSelectedProductImageChanged(ProductImageRow? value)
+    {
+        _ = LoadSelectedImagePreviewAsync(value);
+    }
+
+    [RelayCommand]
+    private Task AddImageAsync() => RunAsync(async () =>
+    {
+        if (_editingId is not { } productId) return;
+        var path = EditorImagePath.Trim().Trim('"');
+        if (path.Length == 0 || !File.Exists(path))
+        {
+            ShowErrorKey("Validation.ImagePathRequired");
+            return;
+        }
+
+        var contentType = Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".png" => "image/png",
+            ".webp" => "image/webp",
+            _ => string.Empty
+        };
+        if (contentType.Length == 0)
+        {
+            ShowErrorKey("Validation.ImageTypeInvalid");
+            return;
+        }
+
+        var info = new FileInfo(path);
+        if (info.Length is < 1 or > 2 * 1024 * 1024)
+        {
+            ShowErrorKey("Validation.ImageTooLarge");
+            return;
+        }
+
+        var content = await File.ReadAllBytesAsync(path);
+        var saved = await Api.SaveProductImageAsync(productId, new SaveProductImageRequest(
+            info.Name,
+            contentType,
+            Convert.ToBase64String(content),
+            string.IsNullOrWhiteSpace(EditorImageAltText) ? null : EditorImageAltText.Trim(),
+            EditorImagePrimary));
+        EditorImagePath = string.Empty;
+        EditorImageAltText = string.Empty;
+        EditorImagePrimary = false;
+        await LoadProductImagesAsync();
+        SelectedProductImage = ProductImages.FirstOrDefault(item => item.Id == saved.Id);
+        ShowStatusKey("Products.ImageSaved", info.Name);
+    });
+
+    [RelayCommand]
+    private Task SetPrimaryImageAsync() => RunAsync(async () =>
+    {
+        if (_editingId is not { } productId || SelectedProductImage is null) return;
+        await Api.SetPrimaryProductImageAsync(productId, SelectedProductImage.Id);
+        var selectedId = SelectedProductImage.Id;
+        await LoadProductImagesAsync();
+        SelectedProductImage = ProductImages.FirstOrDefault(item => item.Id == selectedId);
+        ShowStatusKey("Products.ImagePrimarySaved");
+    });
+
+    [RelayCommand]
+    private Task DeleteImageAsync() => RunAsync(async () =>
+    {
+        if (_editingId is not { } productId || SelectedProductImage is null) return;
+        await Api.DeleteProductImageAsync(productId, SelectedProductImage.Id);
+        await LoadProductImagesAsync();
+        ShowStatusKey("Products.ImageDeleted");
+    });
+
+    private async Task LoadProductImagesAsync()
+    {
+        if (_editingId is not { } productId)
+        {
+            ClearProductImages();
+            return;
+        }
+
+        try
+        {
+            var selectedId = SelectedProductImage?.Id;
+            var images = await Api.GetProductImagesAsync(productId);
+            ProductImages.Clear();
+            foreach (var image in images)
+            {
+                var label = string.IsNullOrWhiteSpace(image.AltText) ? Loc.Get("Products.Image") : image.AltText;
+                var summary = $"{label} · {image.ContentType} · {image.ByteSize:N0} B";
+                if (image.IsPrimary)
+                {
+                    summary += $" · {Loc.Get("Products.PrimaryImage")}";
+                }
+
+                ProductImages.Add(new ProductImageRow(image.Id, summary, image.IsPrimary));
+            }
+
+            SelectedProductImage = ProductImages.FirstOrDefault(item => item.Id == selectedId)
+                ?? ProductImages.FirstOrDefault();
+        }
+        catch (Exception exception)
+        {
+            ShowError(exception);
+        }
+    }
+
+    private async Task LoadSelectedImagePreviewAsync(ProductImageRow? row)
+    {
+        if (_editingId is not { } productId || row is null)
+        {
+            SelectedImagePreview = null;
+            HasSelectedImagePreview = false;
+            return;
+        }
+
+        try
+        {
+            var bytes = await Api.GetProductImageContentAsync(productId, row.Id);
+            using var stream = new MemoryStream(bytes);
+            SelectedImagePreview = new Bitmap(stream);
+            HasSelectedImagePreview = true;
+        }
+        catch (Exception)
+        {
+            SelectedImagePreview = null;
+            HasSelectedImagePreview = false;
+        }
+    }
+
+    private void ClearProductImages()
+    {
+        ProductImages.Clear();
+        SelectedProductImage = null;
+        SelectedImagePreview = null;
+        HasSelectedImagePreview = false;
     }
 
     [RelayCommand]
@@ -436,6 +713,9 @@ public partial class ProductsViewModel : PageViewModel
     {
         IsEditorOpen = false;
         _editingId = null;
+        _editingTranslations = [];
+        ProductPrices.Clear();
+        ClearProductImages();
         _suppressSelection = true;
         SelectedProduct = null;
         _suppressSelection = false;
@@ -539,6 +819,11 @@ public partial class ProductsViewModel : PageViewModel
             }
         }
 
+        var translations = new List<SaveProductTranslationRequest>
+        {
+            BuildTranslationRequest("ur", EditorNameUr),
+            BuildTranslationRequest("sd", EditorNameSd)
+        };
         request = new SaveProductRequest(
             IsNewProduct ? null : _editingId,
             EditorSku.Trim(),
@@ -557,8 +842,28 @@ public partial class ProductsViewModel : PageViewModel
             EditorIsExpiryTracked,
             string.IsNullOrWhiteSpace(EditorOpeningBatchNumber) ? null : EditorOpeningBatchNumber.Trim(),
             manufacturingDate,
-            expiryDate);
+            expiryDate,
+            translations);
         return true;
+    }
+
+    private SaveProductTranslationRequest BuildTranslationRequest(string languageCode, string enteredName)
+    {
+        var name = enteredName?.Trim() ?? string.Empty;
+        if (name.Length == 0)
+        {
+            return new SaveProductTranslationRequest(languageCode, string.Empty);
+        }
+
+        var existing = _editingTranslations.FirstOrDefault(item =>
+            string.Equals(item.LanguageCode, languageCode, StringComparison.OrdinalIgnoreCase));
+        return new SaveProductTranslationRequest(
+            languageCode,
+            name,
+            existing?.ShortName,
+            existing?.Description,
+            existing?.Keywords,
+            true);
     }
 
     private static bool TryParseOptionalDate(string value, out DateOnly? date)

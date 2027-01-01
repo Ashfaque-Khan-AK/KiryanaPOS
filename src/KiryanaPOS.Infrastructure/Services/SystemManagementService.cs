@@ -2,6 +2,7 @@ using KiryanaPOS.Application.Abstractions;
 using KiryanaPOS.Application.Common;
 using KiryanaPOS.Contracts.System;
 using KiryanaPOS.Domain.Common;
+using KiryanaPOS.Domain.Core;
 using KiryanaPOS.Domain.SystemManagement;
 using KiryanaPOS.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -235,6 +236,91 @@ public sealed class SystemManagementService : ISystemManagementService
         return ToDto(notification);
     }
 
+    public async Task<IReadOnlyList<LocalizedResourceDto>> GetLocalizedResourcesAsync(CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        await PostingPermissions.RequireAsync(_db, context.Operator, "settings.manage", cancellationToken);
+        return await _db.LocalizedResources
+            .Where(item => item.StoreId == context.Store.Id)
+            .OrderBy(item => item.LanguageCode)
+            .ThenBy(item => item.ResourceKey)
+            .Select(item => ToDto(item))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<LocalizedResourceDto>> GetActiveLocalizedResourcesAsync(CancellationToken cancellationToken = default)
+    {
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        await PostingPermissions.RequireAsync(_db, context.Operator, "auth.session", cancellationToken);
+        return await _db.LocalizedResources
+            .Where(item => item.StoreId == context.Store.Id && item.IsActive)
+            .OrderBy(item => item.LanguageCode)
+            .ThenBy(item => item.ResourceKey)
+            .Select(item => ToDto(item))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<LocalizedResourceDto> SaveLocalizedResourceAsync(
+        SaveLocalizedResourceRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        await PostingPermissions.RequireAsync(_db, context.Operator, "settings.manage", cancellationToken);
+        var languageCode = (request.LanguageCode ?? string.Empty).Trim().ToLowerInvariant();
+        var resourceNamespace = string.IsNullOrWhiteSpace(request.ResourceNamespace) ? "Common" : request.ResourceNamespace.Trim();
+        var resourceKey = (request.ResourceKey ?? string.Empty).Trim();
+        var value = (request.Value ?? string.Empty).Trim();
+        var description = Clean(request.Description);
+        if (languageCode.Length == 0
+            || !await _db.Languages.AnyAsync(item => item.Code == languageCode, cancellationToken))
+        {
+            throw AppException.Validation("localization_language_invalid", "Select a configured language code.");
+        }
+
+        if (resourceNamespace.Length is < 1 or > 64 || resourceKey.Length is < 1 or > 200
+            || value.Length is < 1 or > 4000 || description?.Length > 512)
+        {
+            throw AppException.Validation("localization_resource_invalid", "Resource namespace, key and value are required and must fit field limits.");
+        }
+
+        var existing = await _db.LocalizedResources.FirstOrDefaultAsync(
+            item => item.StoreId == context.Store.Id
+                    && item.LanguageCode == languageCode
+                    && item.ResourceNamespace == resourceNamespace
+                    && item.ResourceKey == resourceKey,
+            cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        var entity = existing ?? new LocalizedResource
+        {
+            StoreId = context.Store.Id,
+            LanguageCode = languageCode,
+            ResourceNamespace = resourceNamespace,
+            ResourceKey = resourceKey,
+            CreatedAtUtc = now,
+            CreatedByUserId = context.Operator.Id
+        };
+        entity.Value = value;
+        entity.Description = description;
+        entity.IsActive = request.IsActive;
+        entity.UpdatedAtUtc = now;
+        entity.UpdatedByUserId = context.Operator.Id;
+        if (existing is null)
+        {
+            _db.LocalizedResources.Add(entity);
+        }
+
+        PostingSupport.AddAudit(
+            _db,
+            context,
+            "localization.saved",
+            nameof(LocalizedResource),
+            entity.Id,
+            $"{entity.LanguageCode} · {entity.ResourceKey} · active={entity.IsActive}");
+        await _db.SaveChangesAsync(cancellationToken);
+        return ToDto(entity);
+    }
+
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static DeviceRegistrationDto ToDto(DeviceRegistration item) => new(
@@ -267,4 +353,13 @@ public sealed class SystemManagementService : ISystemManagementService
         item.CreatedAtUtc,
         item.SentAtUtc,
         item.ReadAtUtc);
+
+    private static LocalizedResourceDto ToDto(LocalizedResource item) => new(
+        item.Id,
+        item.LanguageCode,
+        item.ResourceNamespace,
+        item.ResourceKey,
+        item.Value,
+        item.Description,
+        item.IsActive);
 }

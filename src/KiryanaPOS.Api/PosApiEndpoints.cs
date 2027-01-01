@@ -157,6 +157,54 @@ public static class PosApiEndpoints
             .WithTags("Catalog")
             .WithName("SaveProductBarcode")
             .RequirePermission("catalog.manage");
+
+        api.MapGet("/products/{productId:guid}/prices", async (Guid productId, ICatalogService service, CancellationToken ct) =>
+                Results.Ok(await service.GetProductPricesAsync(productId, ct)))
+            .WithTags("Catalog")
+            .WithName("GetProductPrices")
+            .RequirePermission("catalog.view");
+
+        api.MapPost("/products/{productId:guid}/prices", async (Guid productId, SaveProductPriceRequest request, ICatalogService service, CancellationToken ct) =>
+                Results.Ok(await service.SaveProductPriceAsync(productId, request, ct)))
+            .WithTags("Catalog")
+            .WithName("SaveProductPrice")
+            .RequirePermission("catalog.manage");
+
+        api.MapGet("/products/{productId:guid}/images", async (Guid productId, ICatalogService service, CancellationToken ct) =>
+                Results.Ok(await service.GetProductImagesAsync(productId, ct)))
+            .WithTags("Catalog")
+            .WithName("GetProductImages")
+            .RequirePermission("catalog.view");
+
+        api.MapGet("/products/{productId:guid}/images/{imageId:guid}/content", async (Guid productId, Guid imageId, ICatalogService service, CancellationToken ct) =>
+            {
+                var content = await service.GetProductImageContentAsync(productId, imageId, ct);
+                return Results.File(content.Content, content.ContentType);
+            })
+            .WithTags("Catalog")
+            .WithName("GetProductImageContent")
+            .RequirePermission("catalog.view");
+
+        api.MapPost("/products/{productId:guid}/images", async (Guid productId, SaveProductImageRequest request, ICatalogService service, CancellationToken ct) =>
+                Results.Created("/api/products/" + productId + "/images", await service.SaveProductImageAsync(productId, request, ct)))
+            .WithTags("Catalog")
+            .WithName("SaveProductImage")
+            .RequirePermission("catalog.manage");
+
+        api.MapPost("/products/{productId:guid}/images/{imageId:guid}/primary", async (Guid productId, Guid imageId, ICatalogService service, CancellationToken ct) =>
+                Results.Ok(await service.SetPrimaryProductImageAsync(productId, imageId, ct)))
+            .WithTags("Catalog")
+            .WithName("SetPrimaryProductImage")
+            .RequirePermission("catalog.manage");
+
+        api.MapDelete("/products/{productId:guid}/images/{imageId:guid}", async (Guid productId, Guid imageId, ICatalogService service, CancellationToken ct) =>
+            {
+                await service.DeleteProductImageAsync(productId, imageId, ct);
+                return Results.NoContent();
+            })
+            .WithTags("Catalog")
+            .WithName("DeleteProductImage")
+            .RequirePermission("catalog.manage");
     }
 
     private static async Task<IResult> SaveCatalogLabelAsync(SaveCatalogLabelRequest request, KiryanaDbContext db, HttpContext http, CancellationToken ct, bool category)
@@ -368,10 +416,22 @@ public static class PosApiEndpoints
             .WithName("DispatchStockTransfer")
             .RequirePermission("inventory.transfer");
 
+        api.MapPost("/inventory/transfers/{id:guid}/cancel", async (Guid id, IInventoryService service, CancellationToken ct) =>
+                Results.Ok(await service.CancelTransferAsync(id, ct)))
+            .WithTags("Inventory")
+            .WithName("CancelStockTransfer")
+            .RequirePermission("inventory.transfer");
+
         api.MapPost("/inventory/transfers/{id:guid}/receive", async (Guid id, IInventoryService service, CancellationToken ct) =>
                 Results.Ok(await service.ReceiveTransferAsync(id, ct)))
             .WithTags("Inventory")
             .WithName("ReceiveStockTransfer")
+            .RequirePermission("inventory.transfer");
+
+        api.MapPost("/inventory/transfers/{id:guid}/receive-partial", async (Guid id, ReceiveStockTransferRequest request, IInventoryService service, CancellationToken ct) =>
+                Results.Ok(await service.ReceiveTransferPartialAsync(id, request, ct)))
+            .WithTags("Inventory")
+            .WithName("ReceiveStockTransferPartial")
             .RequirePermission("inventory.transfer");
     }
 
@@ -567,6 +627,24 @@ public static class PosApiEndpoints
             .WithTags("System")
             .WithName("MarkNotificationRead")
             .RequirePermission("auth.session");
+
+        api.MapGet("/localization/overrides", async (ISystemManagementService service, CancellationToken ct) =>
+                Results.Ok(await service.GetActiveLocalizedResourcesAsync(ct)))
+            .WithTags("System")
+            .WithName("GetActiveLocalizedResources")
+            .RequirePermission("auth.session");
+
+        api.MapGet("/localization/resources", async (ISystemManagementService service, CancellationToken ct) =>
+                Results.Ok(await service.GetLocalizedResourcesAsync(ct)))
+            .WithTags("System")
+            .WithName("GetLocalizedResources")
+            .RequirePermission("settings.manage");
+
+        api.MapPost("/localization/resources", async (SaveLocalizedResourceRequest request, ISystemManagementService service, CancellationToken ct) =>
+                Results.Ok(await service.SaveLocalizedResourceAsync(request, ct)))
+            .WithTags("System")
+            .WithName("SaveLocalizedResource")
+            .RequirePermission("settings.manage");
     }
 
     private static void MapReports(IEndpointRouteBuilder api)

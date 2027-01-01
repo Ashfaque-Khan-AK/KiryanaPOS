@@ -179,9 +179,28 @@
                 </DataTemplate>
               </ListBox.ItemTemplate>
             </ListBox>
+            <StackPanel Spacing="4" IsVisible="{Binding HasReceivableLines}">
+              <loc:LocalizedText Key="Inventory.TransferReceiveLines" Classes="label" />
+              <ItemsControl ItemsSource="{Binding TransferReceiveLines}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:TransferReceiveRow">
+                    <Grid ColumnDefinitions="*,120" ColumnSpacing="8" Margin="0,2">
+                      <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                      <TextBox Grid.Column="1" Text="{Binding ReceiveQuantityText, Mode=TwoWay}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
               <Button Classes="secondary" Command="{Binding DispatchTransferCommand}" IsEnabled="{Binding CanDispatchSelectedTransfer}">
                 <loc:LocalizedText Key="Inventory.DispatchTransfer" />
+              </Button>
+              <Button Classes="secondary" Command="{Binding CancelTransferCommand}" IsEnabled="{Binding CanCancelSelectedTransfer}">
+                <loc:LocalizedText Key="Inventory.CancelTransfer" />
+              </Button>
+              <Button Classes="secondary" Command="{Binding ReceivePartialTransferCommand}" IsEnabled="{Binding CanReceiveSelectedTransfer}">
+                <loc:LocalizedText Key="Inventory.ReceivePartialTransfer" />
               </Button>
               <Button Classes="primary" Command="{Binding ReceiveTransferCommand}" IsEnabled="{Binding CanReceiveSelectedTransfer}">
                 <loc:LocalizedText Key="Inventory.ReceiveTransfer" />

@@ -167,6 +167,39 @@ public sealed class ApiClient
     public Task<ProductBarcodeDto> SaveProductBarcodeAsync(Guid productId, SaveProductBarcodeRequest request, CancellationToken cancellationToken = default) =>
         SendAsync<ProductBarcodeDto>(HttpMethod.Post, $"api/products/{productId}/barcodes", request, cancellationToken);
 
+    public Task<IReadOnlyList<ProductPriceDto>> GetProductPricesAsync(Guid productId, CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<ProductPriceDto>>(HttpMethod.Get, $"api/products/{productId}/prices", null, cancellationToken);
+
+    public Task<ProductPriceDto> SaveProductPriceAsync(Guid productId, SaveProductPriceRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<ProductPriceDto>(HttpMethod.Post, $"api/products/{productId}/prices", request, cancellationToken);
+
+    public Task<IReadOnlyList<ProductImageDto>> GetProductImagesAsync(Guid productId, CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<ProductImageDto>>(HttpMethod.Get, $"api/products/{productId}/images", null, cancellationToken);
+
+    public Task<ProductImageDto> SaveProductImageAsync(Guid productId, SaveProductImageRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<ProductImageDto>(HttpMethod.Post, $"api/products/{productId}/images", request, cancellationToken);
+
+    public Task<ProductImageDto> SetPrimaryProductImageAsync(Guid productId, Guid imageId, CancellationToken cancellationToken = default) =>
+        SendAsync<ProductImageDto>(HttpMethod.Post, $"api/products/{productId}/images/{imageId}/primary", null, cancellationToken);
+
+    public Task DeleteProductImageAsync(Guid productId, Guid imageId, CancellationToken cancellationToken = default) =>
+        SendNoContentAsync(HttpMethod.Delete, $"api/products/{productId}/images/{imageId}", null, cancellationToken);
+
+    public async Task<byte[]> GetProductImageContentAsync(Guid productId, Guid imageId, CancellationToken cancellationToken = default)
+    {
+        using var response = await SendWithRetryAsync(
+            HttpMethod.Get,
+            $"api/products/{productId}/images/{imageId}/content",
+            null,
+            cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await BuildExceptionAsync(response, cancellationToken);
+        }
+
+        return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+    }
+
     public Task<IReadOnlyList<StockMovementDto>> GetStockMovementsAsync(Guid? productId = null, CancellationToken cancellationToken = default) =>
         SendAsync<IReadOnlyList<StockMovementDto>>(HttpMethod.Get, productId is null ? "api/inventory/movements" : $"api/inventory/movements?productId={productId}", null, cancellationToken);
 
@@ -198,8 +231,17 @@ public sealed class ApiClient
     public Task<StockTransferResultDto> DispatchStockTransferAsync(Guid id, CancellationToken cancellationToken = default) =>
         SendAsync<StockTransferResultDto>(HttpMethod.Post, $"api/inventory/transfers/{id}/dispatch", null, cancellationToken);
 
+    public Task<StockTransferResultDto> CancelStockTransferAsync(Guid id, CancellationToken cancellationToken = default) =>
+        SendAsync<StockTransferResultDto>(HttpMethod.Post, $"api/inventory/transfers/{id}/cancel", null, cancellationToken);
+
     public Task<StockTransferResultDto> ReceiveStockTransferAsync(Guid id, CancellationToken cancellationToken = default) =>
         SendAsync<StockTransferResultDto>(HttpMethod.Post, $"api/inventory/transfers/{id}/receive", null, cancellationToken);
+
+    public Task<StockTransferResultDto> ReceiveStockTransferPartialAsync(
+        Guid id,
+        ReceiveStockTransferRequest request,
+        CancellationToken cancellationToken = default) =>
+        SendAsync<StockTransferResultDto>(HttpMethod.Post, $"api/inventory/transfers/{id}/receive-partial", request, cancellationToken);
 
     public Task<IReadOnlyList<PaymentListItemDto>> GetPaymentsAsync(CancellationToken cancellationToken = default) =>
         SendAsync<IReadOnlyList<PaymentListItemDto>>(HttpMethod.Get, "api/payments", null, cancellationToken);
@@ -321,6 +363,15 @@ public sealed class ApiClient
 
     public Task<NotificationLogDto> MarkNotificationReadAsync(Guid id, CancellationToken cancellationToken = default) =>
         SendAsync<NotificationLogDto>(HttpMethod.Post, $"api/notifications/{id}/read", null, cancellationToken);
+
+    public Task<IReadOnlyList<LocalizedResourceDto>> GetActiveLocalizedResourcesAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<LocalizedResourceDto>>(HttpMethod.Get, "api/localization/overrides", null, cancellationToken);
+
+    public Task<IReadOnlyList<LocalizedResourceDto>> GetLocalizedResourcesAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<IReadOnlyList<LocalizedResourceDto>>(HttpMethod.Get, "api/localization/resources", null, cancellationToken);
+
+    public Task<LocalizedResourceDto> SaveLocalizedResourceAsync(SaveLocalizedResourceRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<LocalizedResourceDto>(HttpMethod.Post, "api/localization/resources", request, cancellationToken);
 
     private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken cancellationToken)
     {

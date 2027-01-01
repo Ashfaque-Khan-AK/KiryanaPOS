@@ -10,6 +10,7 @@
         MinWidth="1000"
         MinHeight="620"
         FlowDirection="{Binding FlowDirection}"
+        FontFamily="{Binding FontFamily}"
         WindowStartupLocation="CenterScreen"
         WindowState="Maximized">
   <Grid>

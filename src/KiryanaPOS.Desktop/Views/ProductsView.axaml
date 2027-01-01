@@ -112,6 +112,17 @@
                 </StackPanel>
               </Grid>
 
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                <StackPanel Grid.Column="0" Spacing="4">
+                  <loc:LocalizedText Key="Products.NameUr" Classes="label" />
+                  <TextBox Text="{Binding EditorNameUr, Mode=TwoWay}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="4">
+                  <loc:LocalizedText Key="Products.NameSd" Classes="label" />
+                  <TextBox Text="{Binding EditorNameSd, Mode=TwoWay}" />
+                </StackPanel>
+              </Grid>
+
               <loc:LocalizedText Key="Products.BaseUnitLockedNote" Classes="muted" TextWrapping="Wrap" />
 
               <Grid ColumnDefinitions="*,*" ColumnSpacing="10" RowDefinitions="Auto,Auto" RowSpacing="10">
@@ -180,6 +191,63 @@
                   <ItemsControl ItemsSource="{Binding ProductBarcodes}">
                     <ItemsControl.ItemTemplate><DataTemplate x:DataType="catalog:ProductBarcodeDto"><TextBlock Text="{Binding Barcode}" Classes="muted"/></DataTemplate></ItemsControl.ItemTemplate>
                   </ItemsControl>
+
+                  <loc:LocalizedText Key="Products.PriceListsTitle" Classes="sectionTitle" />
+                  <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8">
+                    <ComboBox Grid.Column="0" ItemsSource="{Binding PriceTypes}" SelectedItem="{Binding SelectedPriceType, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PriceTypeChoice"><TextBlock Text="{Binding Label}" /></DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <TextBox Grid.Column="1" Text="{Binding EditorPriceAmount, Mode=TwoWay}" />
+                    <Button Grid.Column="2" Classes="secondary" Command="{Binding SavePriceCommand}">
+                      <loc:LocalizedText Key="Products.SavePrice" />
+                    </Button>
+                  </Grid>
+                  <ItemsControl ItemsSource="{Binding ProductPrices}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:ProductPriceRow">
+                        <TextBlock Text="{Binding Summary}" Classes="muted" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+
+                  <loc:LocalizedText Key="Products.ImagesTitle" Classes="sectionTitle" />
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBox Grid.Column="0" Text="{Binding EditorImagePath, Mode=TwoWay}" />
+                    <Button Grid.Column="1" Classes="secondary" Click="OnBrowseImageClick">
+                      <loc:LocalizedText Key="Products.BrowseImage" />
+                    </Button>
+                  </Grid>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBox Grid.Column="0" Text="{Binding EditorImageAltText, Mode=TwoWay}" />
+                    <CheckBox Grid.Column="1" IsChecked="{Binding EditorImagePrimary, Mode=TwoWay}">
+                      <loc:LocalizedText Key="Products.PrimaryImage" />
+                    </CheckBox>
+                  </Grid>
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Classes="secondary" Command="{Binding AddImageCommand}">
+                      <loc:LocalizedText Key="Products.AddImage" />
+                    </Button>
+                    <Button Classes="secondary" Command="{Binding SetPrimaryImageCommand}">
+                      <loc:LocalizedText Key="Products.SetPrimaryImage" />
+                    </Button>
+                    <Button Classes="secondary" Command="{Binding DeleteImageCommand}">
+                      <loc:LocalizedText Key="Common.Remove" />
+                    </Button>
+                  </StackPanel>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <ListBox Grid.Column="0" ItemsSource="{Binding ProductImages}" SelectedItem="{Binding SelectedProductImage, Mode=TwoWay}" MaxHeight="120">
+                      <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ProductImageRow">
+                          <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" FontSize="11.5" />
+                        </DataTemplate>
+                      </ListBox.ItemTemplate>
+                    </ListBox>
+                    <Border Grid.Column="1" Width="120" Height="120" CornerRadius="6" ClipToBounds="True">
+                      <Image Source="{Binding SelectedImagePreview}" Stretch="Uniform" IsVisible="{Binding HasSelectedImagePreview}" />
+                    </Border>
+                  </Grid>
                 </StackPanel>
               </Border>
 

@@ -1,7 +1,7 @@
 # KiryanaPOS Updated Roadmap
 
 **Status date:** 2027-01-01  
-**Current scope:** Core single-PC store workflows include held sales with captured-price checkout, capped credit-sale refunds, owner-configurable cashier discount ceilings, sale/purchase returns, negotiated purchase-return credits, stock count and inter-branch transfer workflows, batch/expiry/FEFO tracking, supplier refunds, payment/expense/purchase-return reversals, scheduled/encrypted/verified backup with retention, durable receipt templates/print jobs, device registration, in-app notification logs, stock/slow-moving/expiry reports, report CSV export, journal-backed financial statements, idempotent retries including desktop transport key reuse, busy-lock retry, print-ready receipt generation and measured-item spend-to-quantity conversion. Release test gate passed with 111 tests.  
+**Current scope:** Core single-PC store workflows include held sales with captured-price checkout, capped credit-sale refunds, owner-configurable cashier discount ceilings, POS unit-price override, sale/purchase returns, negotiated purchase-return credits, stock count and inter-branch transfer workflows (including draft/in-transit cancellation and partial receipt), batch/expiry/FEFO tracking, supplier refunds, payment/expense/purchase-return reversals, scheduled/encrypted/verified backup with retention and matching product-image media archive, durable receipt templates/print jobs, device registration, in-app notification logs, stock/slow-moving/expiry reports, report CSV export, journal-backed financial statements, idempotent retries including desktop transport key reuse, busy-lock retry, print-ready receipt generation, measured-item spend-to-quantity conversion, effective-dated price-type administration, product Urdu/Sindhi translations, product image management, store-defined localization overrides and bundled Urdu/Sindhi fonts. Release test gate passed with 121 tests.  
 **Deployment boundary:** Keep the API bound to loopback; startup rejects non-loopback URLs and runtime non-loopback requests return `403 loopback_only` until the LAN security phase is complete.
 
 ## Phase 1 — Close financial and retry policy gaps (complete)
@@ -18,14 +18,14 @@
 1. Product-level batch and expiry controls, FEFO allocation and batch-level stock consistency are implemented across posting, reversal, transfer, adjustment, count and report workflows.
 2. Negotiated purchase-return credits and supplier refund recording are implemented with variance/ledger/journal/refund-cap handling and reversal coverage.
 3. Stock valuation/reorder, slow-moving and expiry/batch reports are implemented in API, desktop and CSV export.
-4. Batch/expiry regression coverage and remaining inventory/accounting acceptance on target hardware remain part of the release checklist.
+4. Transfer cancellation, proportional partial receipt, product image storage/preview, product translations and effective-dated price-type history are implemented with automated integration coverage; batch/expiry regression coverage and remaining inventory/accounting acceptance on target hardware remain part of the release checklist.
 
 ## Phase 3 — Desktop and release hardening
 
 1. Complete GUI automation and manual acceptance for all pages and RTL languages, including transfer, refund, reversal, batch, device, notification, template and print-job controls.
 2. Durable receipt template and print-job workflows are implemented and tested; physical printer/spooler output and Urdu/Sindhi printer shaping remain environment-dependent acceptance items.
-3. Backup scheduling, retention and optional AES-256-GCM encryption are implemented and automated. Target-hardware restore drills and published Windows installer/service startup acceptance remain open. Portable package can be refreshed after final verification.
-4. Bundled Urdu/Sindhi fonts (for consistent shaping off target-default fonts) remain open.
+3. Backup scheduling, retention, optional AES-256-GCM encryption and matching `.media` product-image archive backup/restore are implemented and automated. Target-hardware restore drills (including media archive sidecars on a separate machine) and published Windows installer/service startup acceptance remain open. Portable package can be refreshed after final verification.
+4. Bundled OFL Noto Nastaliq Urdu and Noto Naskh Arabic fonts are embedded for Urdu/Sindhi, and store-defined localization overrides plus product translations are implemented; manual shaping acceptance on target machines remains part of the hardware checklist.
 
 ## Phase 4 — LAN deployment (security review required)
 
@@ -35,11 +35,12 @@
 
 ## Deferred by explicit policy/scope decision
 
-- In-transit transfer cancellation/return and partial transfer receipt.
-- Entity-name translation management and store-defined localized resource overrides.
 - Cloud sync/conflict policy and PostgreSQL migration strategy.
 - Full audit before/after JSON/correlation coverage and additional SQLite triggers for service-level invariants.
-- Pinning/localizing every remaining hardware integration (certified scanner/weighing scale/barcode label printer).
+- Category/payment-method entity-name translations beyond product translations.
+- Low-stock/expense notification automation, printable statements/end-of-day reports, category/discount report detail and per-sale/held-bill device link wiring.
+- Open policy sign-off for minimum-sale/wholesale price thresholds, per-branch credit limits, negative-stock authorization, backdated ledger policy and final tax/chart-of-accounts classification.
+- Pinning/localizing every remaining hardware integration (certified scanner/weighing scale/barcode label printer), physical print transport and target-hardware installer/font-shaping/restore acceptance.
 
 ## Verification gate
 

@@ -1,4 +1,5 @@
 using Avalonia.Media;
+using KiryanaPOS.Contracts.System;
 
 namespace KiryanaPOS.Desktop.Localization;
 
@@ -8,6 +9,12 @@ namespace KiryanaPOS.Desktop.Localization;
 /// </summary>
 public sealed class LocalizationManager
 {
+    private static readonly FontFamily UrduFontFamily = new(
+        "avares://KiryanaPOS.Desktop/Assets/Fonts/NotoNastaliqUrdu-Variable.ttf#Noto Nastaliq Urdu");
+
+    private static readonly FontFamily SindhiFontFamily = new(
+        "avares://KiryanaPOS.Desktop/Assets/Fonts/NotoNaskhArabic-Variable.ttf#Noto Naskh Arabic");
+
     private readonly LocalizationService _service = new();
 
     private LocalizationManager()
@@ -27,7 +34,20 @@ public sealed class LocalizationManager
 
     public FlowDirection FlowDirection => IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
 
+    public FontFamily CurrentFontFamily => LanguageCode switch
+    {
+        "ur" => UrduFontFamily,
+        "sd" => SindhiFontFamily,
+        _ => FontFamily.Default
+    };
+
     public event EventHandler? LanguageChanged;
+
+    public void ApplyOverrides(IEnumerable<LocalizedResourceDto> resources)
+    {
+        _service.SetOverrides(resources);
+        LanguageChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     public void SetLanguage(string code)
     {

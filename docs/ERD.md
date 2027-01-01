@@ -770,7 +770,7 @@ erDiagram
     Stores ||--o{ IdempotencyKeys : "deduplicates"
 ```
 
-`NumberSequences` has no FK to the documents it numbers; it is looked up by `(BranchId, DocumentType, SeriesCode, PeriodKey)`. `SyncQueue`, `SyncHistories`, `SyncConflicts`, `BackupHistories`, `NotificationLogs` and `PrintJobs` are present in the schema for upcoming milestones and are not populated by business workflows yet.
+`NumberSequences` has no FK to the documents it numbers; it is looked up by `(BranchId, DocumentType, SeriesCode, PeriodKey)`. `SyncQueue`, `SyncHistories` and `SyncConflicts` remain dormant for a future cloud-sync milestone. `BackupHistories`, `NotificationLogs`, `PrintJobs`, `DeviceRegistrations` and `ReceiptTemplates` are populated by implemented local workflows. Each backup also has a derived `<backup-file>.media` sidecar archive of product-image files outside SQLite; no schema column is required for that archive.
 
 ## 8. Cross-cutting notes
 

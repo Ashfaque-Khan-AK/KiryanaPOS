@@ -11,6 +11,42 @@ public sealed record ProductBarcodeDto(Guid Id, Guid ProductUnitId, string Barco
 public sealed record ProductBarcodeLookupDto(ProductDto Product, ProductUnitAdminDto Unit);
 public sealed record SaveProductBarcodeRequest(Guid? Id, Guid ProductUnitId, string Barcode, string BarcodeType, bool IsPrimary, bool IsActive = true);
 
+public sealed record ProductPriceDto(
+    Guid Id,
+    Guid ProductId,
+    Guid ProductUnitId,
+    string UnitName,
+    string UnitSymbol,
+    string PriceType,
+    long AmountPaisa,
+    DateTimeOffset EffectiveFromUtc,
+    DateTimeOffset? EffectiveToUtc,
+    bool IsActive);
+public sealed record SaveProductPriceRequest(Guid ProductUnitId, string PriceType, long AmountPaisa);
+
+public sealed record ProductImageDto(
+    Guid Id,
+    Guid ProductId,
+    string RelativePath,
+    string ContentType,
+    long ByteSize,
+    string Sha256,
+    string? AltText,
+    int SortOrder,
+    bool IsPrimary);
+
+public sealed record ProductImageContentDto(
+    byte[] Content,
+    string ContentType,
+    string Sha256);
+
+public sealed record SaveProductImageRequest(
+    string FileName,
+    string ContentType,
+    string Base64Content,
+    string? AltText = null,
+    bool IsPrimary = false);
+
 public sealed record ProductDto(
     Guid Id,
     string Sku,
@@ -36,7 +72,24 @@ public sealed record ProductDto(
     string? BaseUnitName = null,
     string? BaseUnitSymbol = null,
     bool IsBatchTracked = false,
-    bool IsExpiryTracked = false);
+    bool IsExpiryTracked = false,
+    IReadOnlyList<ProductTranslationDto>? Translations = null);
+
+public sealed record ProductTranslationDto(
+    string LanguageCode,
+    string Name,
+    string? ShortName = null,
+    string? Description = null,
+    string? Keywords = null,
+    bool IsActive = true);
+
+public sealed record SaveProductTranslationRequest(
+    string LanguageCode,
+    string Name,
+    string? ShortName = null,
+    string? Description = null,
+    string? Keywords = null,
+    bool IsActive = true);
 
 public sealed record SaveProductRequest(
     Guid? Id,
@@ -56,6 +109,7 @@ public sealed record SaveProductRequest(
     bool IsExpiryTracked = false,
     string? OpeningBatchNumber = null,
     DateOnly? OpeningManufacturingDate = null,
-    DateOnly? OpeningExpiryDate = null);
+    DateOnly? OpeningExpiryDate = null,
+    IReadOnlyList<SaveProductTranslationRequest>? Translations = null);
 
 public sealed record SaveProductResultDto(Guid Id, string Sku, string Name, bool Created);

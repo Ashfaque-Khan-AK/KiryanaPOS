@@ -22,18 +22,18 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 | 016 | Double-entry journals and party subledgers tied to control accounts | Accepted & implemented for current workflows including transfers through `1210`, standalone payment reversal, expense reversal and purchase-return reversal |
 | 017 | Sales/purchase settlement model: Paid + AdvanceApplied + Credit | Accepted & implemented in schema and workflows |
 | 018 | One unified Payments table plus CashTransactions for cash methods | Accepted & implemented |
-| 019 | Historical document snapshots and configurable localized resources | Accepted & implemented: snapshots populated in workflows; receipt templates and durable print jobs implemented; translation/override administration still deferred |
+| 019 | Historical document snapshots and configurable localized resources | Accepted & implemented: snapshots populated in workflows; receipt templates and durable print jobs, product translations and localized-resource override administration implemented |
 | 020 | Integer basis-point tax and rounding rules | Working defaults implemented (tax-exclusive sales; purchase tax capitalized; per-line tax); final tax model open |
 | 021 | Decimal-free weighted-average cost with purchase-return variance | Accepted & implemented in schema/math/workflow; final variance/refund policy needs accountant sign-off |
 | 022 | Dependency licence gate: MIT/Apache-2.0/BSD only, no paid controls | Accepted & verified |
 | 023 | Serilog + ProblemDetails + Swagger in Development | Accepted & implemented |
-| 024 | Embedded JSON localization catalogs (en/ur/sd), RTL support | Accepted & implemented |
+| 024 | Embedded JSON localization catalogs (en/ur/sd), RTL support | Accepted & implemented with store overrides, product translations and bundled OFL Noto fonts; manual target-hardware shaping acceptance open |
 | 025 | API startup applies migrations by default; single host deployment | Accepted & implemented |
 | 026 | Legacy NuGet package choices: Avalonia, Serilog, xUnit | Decided; review triggers noted |
 | 027 | Password hashing and local bearer-session authentication | Accepted & implemented; LAN transport remains open |
 | 028 | Tax scope, inclusive/exclusive pricing and tax accounts | Open |
 | 029 | Chart-of-accounts codes and variance/cash-over-short classification | Seeded working defaults; accountant sign-off open |
-| 030 | Backup/restore automation and encryption at rest | Accepted & implemented: verified manual/scheduled backups, retention, optional AES-256-GCM encryption and pre-restore protection; target-hardware restore drill still release acceptance |
+| 030 | Backup/restore automation and encryption at rest | Accepted & implemented: verified manual/scheduled backups, retention, optional AES-256-GCM encryption, pre-restore protection and matching product-image media archive; target-hardware restore drill still release acceptance |
 | 031 | Receipt template JSON format and print transports | Accepted & implemented for HTML/JSON placeholder templates and durable print jobs; physical printer/spooler transport remains environment acceptance |
 | 032 | Sync architecture and PostgreSQL migration strategy | Future/deferred |
 | 033 | First-run Owner setup and idempotent baseline seed | Accepted & implemented |
@@ -46,6 +46,12 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 | 040 | Desktop transport retry with stable idempotency keys | Accepted & implemented with unit tests |
 | 041 | Local device registration and durable in-app notification logs | Accepted & implemented (local attribution only; external channels rejected; LAN trust enforcement still open) |
 | 042 | Stock/slow-moving/expiry reports | Accepted & implemented in API, desktop and CSV export |
+| 043 | Transfer cancellation and partial receipt | Accepted & implemented over existing schema (`TransferStatus.Partial`, derived receipts, proportional cost, source restore) |
+| 044 | Effective-dated price history and product translations | Accepted & implemented using `ProductPrices`/`ProductTranslations`; price-type enforcement thresholds remain open |
+| 045 | Local product image storage and validation | Accepted & implemented using `ProductImages` plus local `media/` files (JPEG/PNG/WebP, 2 MB, SHA-256, single primary) |
+| 046 | Store localization overrides and bundled fonts | Accepted & implemented using `LocalizedResources` and OFL Noto variable fonts; manual shaping acceptance pending |
+| 047 | Desktop POS unit-price override | Accepted & implemented over existing sale-line override and `sales.price.override`; minimum-sale enforcement policy open |
+| 048 | Backup media archive sidecar | Accepted & implemented: matching `.media` ZIP sidecar (encrypted when configured), retained/deleted with backup, validated/extracted and swapped on restore over existing schema |
 
 ---
 
@@ -173,9 +179,9 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 ### ADR-019: Historical document snapshots and localized resources
 
-**Decision:** Transaction lines store product name, unit name, barcode, conversion factors, price/cost, tax rate and amounts at time of posting; documents store document numbers and optional document-number snapshots in downstream rows (`StockMovements`, ledgers, `CashTransactions`, `PrintJobs`). `ReceiptTemplates.TemplateBody` stores either an HTML body or JSON `{"body":"..."}` with `{{Placeholder}}` tokens, keyed by language and document type; `PrintJobs` stores the fully rendered HTML payload, status/attempt history, copies, printer name and optional trusted-device link. `ProductTranslations` and `LocalizedResources` hold translations/overrides for future administration.
+**Decision:** Transaction lines store product name, unit name, barcode, conversion factors, price/cost, tax rate and amounts at time of posting; documents store document numbers and optional document-number snapshots in downstream rows (`StockMovements`, ledgers, `CashTransactions`, `PrintJobs`). `ReceiptTemplates.TemplateBody` stores either an HTML body or JSON `{"body":"..."}` with `{{Placeholder}}` tokens, keyed by language and document type; `PrintJobs` stores the fully rendered HTML payload, status/attempt history, copies, printer name and optional trusted-device link. `ProductTranslations` holds active-language product names/display fallback and `LocalizedResources` holds store-defined override rows administered through settings and loaded after sign-in.
 
-**Consequences:** Reprints and history remain accurate after master edits; implemented workflow lines populate product/unit price/cost/tax snapshots and documents store readable numbers. Desktop text uses embedded catalogs; receipt templates/durable print rendering are implemented, while physical print transport and translation/override administration remain deferred.
+**Consequences:** Reprints and history remain accurate after master edits; implemented workflow lines populate product/unit price/cost/tax snapshots and documents store readable numbers. Desktop text uses embedded catalogs plus active store overrides; receipt templates/durable print rendering, translations and override administration are implemented, while physical print transport, category/payment-name translation mechanics and target-hardware acceptance remain deferred/open.
 
 ### ADR-020: Integer basis-point tax and rounding **[partially open]**
 
@@ -203,9 +209,9 @@ Status values: **Accepted & implemented** (in this milestone), **Accepted, not y
 
 ### ADR-024: Localization catalogs and RTL
 
-**Decision:** Embedded JSON catalogs per language in Desktop (`en`, `ur`, `sd`; 593 keys each with key/placeholder parity and referenced-key validation), loaded by `LocalizationService`/`LocalizationManager` through `LocalizedText`; XAML labels/placeholders use localization (shell brand `K`/`KiryanaPOS` remains a brand identifier). Language switch updates all bound text and sets `FlowDirection` RTL for `ur`/`sd`, LTR for `en` while preserving loaded page data. Server machine error codes are mapped to localized `Error.*` keys. Database seeds corresponding `Languages` rows and provides translation/override tables; receipts and print jobs capture language.
+**Decision:** Embedded JSON catalogs per language in Desktop (`en`, `ur`, `sd`; 723 keys each with key/placeholder parity and referenced-key validation), loaded by `LocalizationService`/`LocalizationManager` through `LocalizedText`; XAML labels/placeholders use localization (shell brand `K`/`KiryanaPOS` remains a brand identifier). Language switch updates all bound text and sets `FlowDirection` RTL for `ur`/`sd`, LTR for `en` while preserving loaded page data. Server machine error codes are mapped to localized `Error.*` keys. Database seeds corresponding `Languages` rows and provides translation/override tables; receipts and print jobs capture language.
 
-**Consequences:** Adding a UI language requires a catalog and `LanguageOption`; adding store-custom text uses `LocalizedResources`. Full resource coverage for implemented screens is enforced by catalog validation; future screens/receipts must maintain parity. Bundled fonts remain pending.
+**Consequences:** Adding a UI language requires a catalog and `LanguageOption`; store-custom text uses active `LocalizedResources` overrides with requested-language override -> requested catalog -> default-language override -> default catalog precedence. Full resource coverage for implemented screens is enforced by catalog validation; future screens/receipts must maintain parity. Bundled OFL Noto Nastaliq Urdu and Noto Naskh Arabic fonts are embedded; manual shaping acceptance on target hardware remains pending.
 
 ### ADR-025: Migrations at startup; single host deployment
 
@@ -239,9 +245,9 @@ See ADR-020. Needs product owner/accountant input: sales tax registration, rate(
 
 ### ADR-030: Backup/restore, scheduling, retention and encryption **[ACCEPTED & IMPLEMENTED]**
 
-**Decision:** `BackupService` uses the SQLite online backup API to a configured `Backup:Directory` (default `backups` next to the database), verifies SHA-256, records `BackupHistories` and checks path containment. Restore requires a Verified/Completed backup, always creates a `PreRestore` safety backup first, closes connections/pools, restores through the SQLite backup API, re-runs migrations, clears the EF tracker, re-ensures history rows and writes a `backup.restore` audit entry. Policy is configuration-driven under `Backup:*`: `ScheduleEnabled`, `ScheduleIntervalMinutes`, `RetentionDays`, `RetentionCount` and optional `EncryptionKey`. `BackupSchedulerService` polls the shared due-check path; manual and scheduled backups use one implementation. Retention prunes expired/non-retained backups while protecting pre-restore source backups. When `EncryptionKey` is configured, backup files are written with an authenticated AES-256-GCM chunked envelope (`.enc`); restore requires the matching key (`backup_encryption_key_missing` otherwise) and pre-restore backups inherit encryption when configured. `GET /api/backups/policy` and `POST /api/backups/scheduled/run` expose policy/due execution.
+**Decision:** `BackupService` uses the SQLite online backup API to a configured `Backup:Directory` (default `backups` next to the database), verifies SHA-256, records `BackupHistories` and checks path containment. Restore requires a Verified/Completed backup, always creates a `PreRestore` safety backup first, closes connections/pools, restores through the SQLite backup API, re-runs migrations, clears the EF tracker, re-ensures history rows and writes a `backup.restore` audit entry. Policy is configuration-driven under `Backup:*`: `ScheduleEnabled`, `ScheduleIntervalMinutes`, `RetentionDays`, `RetentionCount` and optional `EncryptionKey`. `BackupSchedulerService` polls the shared due-check path; manual and scheduled backups use one implementation. Retention prunes expired/non-retained backups while protecting pre-restore source backups. When `EncryptionKey` is configured, backup files are written with an authenticated AES-256-GCM chunked envelope (`.enc`); restore requires the matching key (`backup_encryption_key_missing` otherwise) and pre-restore backups inherit encryption when configured. Every backup also writes a matching `<backup-file>.media` ZIP sidecar of the local `media/` product-image tree (encrypted with the same key when configured); see ADR-048. `GET /api/backups/policy` and `POST /api/backups/scheduled/run` expose policy/due execution.
 
-**Consequences:** Backups are protected in transit/at rest if the operator configures and separately safeguards `Backup:EncryptionKey`; losing the key makes encrypted backups unrecoverable. A manual/automated backup/restore/retention/encryption round-trip is covered; target-hardware restore drills remain release acceptance.
+**Consequences:** Backups are protected in transit/at rest if the operator configures and separately safeguards `Backup:EncryptionKey`; losing the key makes encrypted backups unrecoverable. A manual/automated backup/restore/retention/encryption/media-archive round-trip is covered; target-hardware restore drills remain release acceptance.
 
 ### ADR-031: Receipt templates and durable print jobs **[ACCEPTED & IMPLEMENTED; PHYSICAL TRANSPORT PENDING]**
 
@@ -273,7 +279,7 @@ Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUID
 
 ### ADR-036: Desktop shell caching, refresh, connection banner and localization
 
-**Decision:** `MainWindowViewModel` creates and caches page viewmodels for the application lifetime so in-progress POS cart state survives navigation. Each page `LoadAsync()` refreshes data when navigated to. `PageViewModel` exposes `DataChanged`/`NotifyDataChanged()`; pages invoke it after postings (POS sale, sale return, purchase/purchase return/reversal, inventory adjustment/count/transfer, party save/payment/reversal, cash expense/reversal, settings/backup) and the shell refreshes bootstrap/store/business-date/drawer info after navigation and after page postings. `ApiClient` uses `HttpClient` with base URL `http://127.0.0.1:5187` or `KIRYANA_API_URL`; timeout and unreachable responses are distinguished; ProblemDetails `code` values map to `Error.*` catalog keys. When the API is unreachable, the shell shows a retryable banner and pages show localized errors. Desktop uses embedded `en`/`ur`/`sd` catalogs (593 keys, parity and referenced-key validation), `LocalizedText` markup, runtime language switching preserving loaded data and `FlowDirection` LTR/RTL. Money parsing/formatting uses integer-safe `Formatters`.
+**Decision:** `MainWindowViewModel` creates and caches page viewmodels for the application lifetime so in-progress POS cart state survives navigation. Each page `LoadAsync()` refreshes data when navigated to. `PageViewModel` exposes `DataChanged`/`NotifyDataChanged()`; pages invoke it after postings (POS sale, sale return, purchase/purchase return/reversal, inventory adjustment/count/transfer, party save/payment/reversal, cash expense/reversal, settings/backup) and the shell refreshes bootstrap/store/business-date/drawer info after navigation and after page postings. `ApiClient` uses `HttpClient` with base URL `http://127.0.0.1:5187` or `KIRYANA_API_URL`; timeout and unreachable responses are distinguished; ProblemDetails `code` values map to `Error.*` catalog keys. When the API is unreachable, the shell shows a retryable banner and pages show localized errors. Desktop uses embedded `en`/`ur`/`sd` catalogs (723 keys, parity and referenced-key validation), `LocalizedText` markup, runtime language switching preserving loaded data and `FlowDirection` LTR/RTL. Money parsing/formatting uses integer-safe `Formatters`.
 
 **Consequences:** Navigation is fast and cart state is retained; screens must refresh on load and raise `DataChanged` after mutations to keep shell indicators current. The connection banner supports manual Retry; there is no background polling yet. New UI text must be added to all three catalogs.
 
@@ -302,14 +308,14 @@ Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUID
 - Working defaults chosen and implemented: tax-exclusive pricing, purchase tax capitalized into inventory, invoice discounts allocated by line net via largest remainder, `4300` purchase price variance and `5200` cash over/short system accounts seeded, store-wide credit-limit checks, and first-run Owner setup/baseline seed (ADR-033).
 - Sale return policy resolved with capped external refunds: refund capacity is `min(GrandTotal, PaidTotal + AdvanceApplied) - priorRefunds`; excess becomes customer credit and walk-in over-cap returns are rejected; batch-tracked returns restore sold batches; sequential partial returns on partially paid credit sales are integration-tested (ADR-035).
 - Cash-drawer guard and negative-expected close rule implemented with localized `insufficient_cash`/`cash_drawer_overdrawn` errors and integration tests (ADR-034).
-- Desktop shell behavior verified by Release build, catalog parity validation and automated checks; manual UI smoke of existing screens was recorded earlier, while fresh manual/hardware smoke for newer batch/refund/reversal/transfer/backup/print/device/notification controls remains a release acceptance item (ADR-036).
-- Inter-branch transfers, standalone payment reversal, expense reversal, purchase-return reversal, supplier refunds, verified manual/scheduled/encrypted backup, batch/expiry/FEFO tracking, durable receipt templates/print jobs, device registration, notification logs, stock/slow-moving/expiry reports, HTTP idempotency with desktop key reuse and bounded SQLite busy retry implemented with integration/unit coverage.
+- Desktop shell behavior verified by Release build, catalog parity validation and automated checks; manual UI smoke of existing screens was recorded earlier, while fresh manual/hardware smoke for newer batch/refund/reversal/transfer-cancel/partial-receipt/backup/print/device/notification/price/translation/image/override/POS-override controls and font shaping remains a release acceptance item (ADR-036/046/047).
+- Inter-branch transfers (including cancellation and partial receipt), standalone payment reversal, expense reversal, purchase-return reversal, supplier refunds, verified manual/scheduled/encrypted backup with media archive, batch/expiry/FEFO tracking, durable receipt templates/print jobs, device registration, notification logs, stock/slow-moving/expiry reports, effective price history, product translations/images, localization overrides, HTTP idempotency with desktop key reuse and bounded SQLite busy retry implemented with integration/unit coverage.
 
 ## Additional implementation decisions added in this closure pass
 
 ### ADR-039: Batch/expiry tracking and FEFO allocation **[ACCEPTED & IMPLEMENTED]**
 
-**Decision:** Batch/expiry-tracked products require batch numbers on receipt and expiry dates when expiry-tracked. Batch numbers are normalized/compared case-insensitively per branch/product; conflicting manufacturing/expiry metadata is rejected. Receipts create or increment `ProductBatches.ReceivedQuantityMilli`/`RemainingQuantityMilli`; outbound sale, adjustment/count, transfer and purchase-return flows allocate FEFO among active positive batches (earliest expiry first, no-expiry last, oldest received, id tie-break) or consume an explicitly selected batch validated for branch/product/remaining quantity. Sale returns restore the exact batch allocations recorded on the sale movements; purchase-return reversals restore the returned batch; transfer receive creates/receives the matching destination batch and updates the line's batch link. `StockBalances` remains the product-level weighted-average projection; batch quantities never go negative. `GET /api/inventory/batches`, `/api/inventory/batches/report`, `/api/reports/expiry` and desktop inventory/reports expose batch state.
+**Decision:** Batch/expiry-tracked products require batch numbers on receipt and expiry dates when expiry-tracked. Batch numbers are normalized/compared case-insensitively per branch/product; conflicting manufacturing/expiry metadata is rejected. Receipts create or increment `ProductBatches.ReceivedQuantityMilli`/`RemainingQuantityMilli`; outbound sale, adjustment/count, transfer and purchase-return flows allocate FEFO among active positive batches (earliest expiry first, no-expiry last, oldest received, id tie-break) or consume an explicitly selected batch validated for branch/product/remaining quantity. Sale returns restore the exact batch allocations recorded on the sale movements; purchase-return reversals restore the returned batch; transfer receive creates/receives matching destination batches from source batch metadata without mutating `StockTransferItem.ProductBatchId` (ADR-043). `StockBalances` remains the product-level weighted-average projection; batch quantities never go negative. `GET /api/inventory/batches`, `/api/inventory/batches/report`, `/api/reports/expiry` and desktop inventory/reports expose batch state.
 
 **Consequences:** Batch workflows are transactional and additive over the existing schema without new migrations. Serial/IMEI tracking and promotions/loyalty remain separate deferred features; batch consistency outside posting services is an accepted trigger residual (DB-02).
 
@@ -331,13 +337,50 @@ Tables `SyncQueue`, `SyncHistories`, `SyncConflicts`, `IdempotencyKeys` and UUID
 
 **Consequences:** Read models query existing stock/sales/batch tables without new schema; absence of sales history has explicit nullable last-sale metadata.
 
+### ADR-043: Transfer cancellation and partial receipt **[ACCEPTED & IMPLEMENTED]**
+
+**Decision:** Transfers support `Draft -> InTransit -> Partial -> Received` plus `Cancelled` from `Draft`/`InTransit` using `TransferStatus.Partial` without a schema migration. Per-line received quantities are derived from `TransferIn` movements and cannot exceed dispatched quantity. Each partial receipt allocates remaining cost proportionally with `Int128`, the final receipt absorbs rounding and closes the transfer; each receipt posts destination `Inventory` Dr / `InTransit` Cr and creates destination batches from source metadata without mutating `StockTransferItem.ProductBatchId`. Only the source branch can cancel; draft cancellation posts nothing, while in-transit cancellation restores source weighted-average stock and source batch remaining quantity for unreceived quantities and reverses `1210`/inventory journals. `Partial`/`Received` transfers cannot be cancelled.
+
+**Consequences:** No schema change or batch-link mutation is needed; repeated partial receipts and source cancellation reconcile from movements. `ClosureWorkflowTests.Partial_transfer_receipt_updates_batches_cost_journals_and_allows_final_receipt` and cancellation coverage verify cost, journals, batches, statuses and guards.
+
+### ADR-044: Effective-dated price history and product translations **[ACCEPTED & IMPLEMENTED]**
+
+**Decision:** Price endpoints store `Retail`, `Wholesale`, `MinimumSale` and `PurchaseReference` in existing `ProductPrices`; saving a price closes the prior active same-type row with `EffectiveToUtc`/`IsActive=false` and never edits historical amounts. Product save accepts configured-language translations in `ProductTranslations`; blank translated names delete that translation on update, and desktop display/search uses active-language translations with `Product.Name` fallback. `Wholesale`/`MinimumSale`/`PurchaseReference` are currently reference/admin values; minimum-sale/wholesale threshold enforcement remains open.
+
+**Consequences:** Historical reporting and sale price snapshots remain stable. Automated coverage verifies price history closure and translation validation/fallback/deletion.
+
+### ADR-045: Local product images **[ACCEPTED & IMPLEMENTED]**
+
+**Decision:** Product images use existing `ProductImages` metadata plus files under the SQLite database directory at `media/{storeN}/{productN}/{imageIdN}.{ext}`. API requests carry JSON base64 content (max 2 MB), accepted only for JPEG/PNG/WebP matching declared content type and magic signature; SHA-256 is stored and verified on content reads. At most one primary image is enforced by clearing the prior primary before save; deletion removes the database row then local file. Reads/content require `catalog.view`, writes require `catalog.manage`, and audits record `product.image_saved`, `product.image_primary`, `product.image_deleted`.
+
+**Consequences:** Database stays lightweight and no raw client path is trusted; media is captured with the database by the matching backup media archive (ADR-048). Integration/HTTP tests cover validation, storage, primary switching, integrity retrieval and deletion.
+
+### ADR-046: Store localization overrides and bundled fonts **[ACCEPTED & IMPLEMENTED; MANUAL SHAPING PENDING]**
+
+**Decision:** `LocalizedResources` rows are store-scoped upserts by language/namespace/key with configured-language validation, default namespace `Common`, nonempty bounded key/value and active flag; inactive rows are retained and ignored. `GET /api/localization/overrides` requires `auth.session`; list/save `/api/localization/resources` require `settings.manage`; saves audit `localization.saved`. Desktop lookup precedence is requested-language override -> requested catalog -> default-language override -> default catalog; active overrides load on sign-in and clear on sign-out. OFL Google Noto variable fonts are bundled: `NotoNastaliqUrdu-Variable.ttf` (Urdu) and `NotoNaskhArabic-Variable.ttf` (Sindhi).
+
+**Consequences:** Stores can correct labels without rebuilds. Automated unit/integration/HTTP tests cover precedence, validation, inactive suppression and endpoint permissions; manual shaping acceptance on target Windows hardware/printers remains open.
+
+### ADR-047: Desktop POS unit-price override **[ACCEPTED & IMPLEMENTED; POLICY OPEN]**
+
+**Decision:** POS exposes per-line unit-price override input/state using the existing sale-line `UnitPricePaisa` request and server `sales.price.override` permission. Desktop parses integer-safe money input, resets to catalog price, flags invalid input and sends the override only when explicitly enabled. Server currently stores the supplied positive override without clamping to `MinimumSale`.
+
+**Consequences:** Authorized operators can override prices on sales/held bills with localized errors. `DesktopPresentationTests` covers parsing/reset/invalid flags; exact minimum-sale/wholesale enforcement and override reason policy remain open in ADR-044/020.
+
+### ADR-048: Backup media archive sidecar **[ACCEPTED & IMPLEMENTED]**
+
+**Decision:** Each database backup writes a sibling `<backup-file>.media` ZIP archive containing product-image files under a `media/` prefix. The archive is encrypted with the same AES-256-GCM envelope when `Backup:EncryptionKey` is configured. Retention and failed-backup cleanup delete the `.media` sidecar with its database backup. Restore validates the archive and extracts entries with path-traversal containment into a temporary staging directory before touching the live `media/` tree, then replaces the media tree and rolls back the directory move on failure. Legacy backups without a sidecar leave the existing media tree untouched. No database schema change is required: the sidecar path is derived from `BackupHistories.RelativePath`.
+
+**Consequences:** Product-image bytes survive database backup/restore and machine moves without bloating SQLite; database and sidecar must be copied together. `BackupEncryptionAndPrintTests.Encrypted_backup_and_restore_preserves_product_image_media_files` verifies encrypted sidecar creation, deletion of the live media file, restore replacement of the tree and content-hash retrieval. Target-hardware restore drills remain release acceptance (O-07).
+
 ## Open decisions summary (must be closed before or during the next milestone)
 
-1. Final tax model and rates (inclusive vs exclusive, recoverable purchase tax, invoice-discount taxable base) (ADR-020/028). Owner: product owner/accountant.
+1. Final tax model and rates (inclusive vs exclusive, recoverable purchase tax, invoice-discount taxable base) and minimum-sale/wholesale price enforcement thresholds (ADR-020/028/044). Owner: product owner/accountant.
 2. Final chart-of-accounts codes and variance/cash-short classification; working defaults `4300`/`5200` are seeded (ADR-029). Owner: accountant.
 3. Purchase-return final variance classification (negotiated credits are implemented; final accounting sign-off remains) (BUSINESS_RULES 8; ADR-021/038). Owner: product owner/accountant.
 4. LAN binding, TLS trust, device trust enforcement and host hardening before any non-loopback API binding (ADR-005). Owner: technical lead/deployment.
-5. Target-hardware restore drill for scheduled/encrypted backups and printer/spooler output verification (ADR-030/031). Owner: technical lead/deployment.
-6. Localized font bundling (Noto Nastaliq Urdu/Sindhi) and entity-name translation/override administration (ADR-024/036). Owner: UI lead.
-7. Per-branch vs store-wide credit-limit checks, backdated ledger entry policy, and in-transit transfer cancellation/return / partial receipt policy. Owner: product owner/accountant.
+5. Target-hardware restore drill for scheduled/encrypted backups including media archive sidecars, printer/spooler output and packaged Urdu/Sindhi font shaping verification (ADR-030/031/046/048). Owner: technical lead/deployment.
+6. Category/payment-method entity-name translation mechanism beyond product translations and resource overrides (ADR-024/044/046). Owner: UI lead.
+7. Per-branch vs store-wide credit-limit checks, backdated ledger entry policy, and whether negative-stock authorization should ever be offered. Owner: product owner/accountant.
 8. Cloud sync/conflict policy and PostgreSQL migration strategy (ADR-032). Owner: product owner/technical lead.
+9. Low-stock/expense notification automation, per-sale/held-bill device linkages, printable customer/supplier statements/end-of-day detail and account/fiscal-period administration. Owner: product owner.

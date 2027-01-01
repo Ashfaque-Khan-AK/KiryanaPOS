@@ -49,3 +49,20 @@ public sealed record CreateNotificationRequest(
     string? Channel = "InApp",
     string? RelatedDocumentType = null,
     Guid? RelatedDocumentId = null);
+
+public sealed record LocalizedResourceDto(
+    Guid Id,
+    string LanguageCode,
+    string ResourceNamespace,
+    string ResourceKey,
+    string Value,
+    string? Description,
+    bool IsActive);
+
+public sealed record SaveLocalizedResourceRequest(
+    string LanguageCode,
+    string ResourceNamespace,
+    string ResourceKey,
+    string Value,
+    string? Description = null,
+    bool IsActive = true);

@@ -54,6 +54,7 @@ public sealed class BackupEncryptionAndPrintTests
         var manualPath = Path.Combine(Path.GetDirectoryName(host.DatabasePath)!, manual.RelativePath);
         Assert.True(File.Exists(manualPath));
         Assert.False(File.Exists(scheduledPath), "RetentionCount=1 should prune the older scheduled backup.");
+        Assert.False(File.Exists(scheduledPath + ".media"), "RetentionCount=1 should prune the older media archive.");
         var afterRetention = await host.BackupAsync(settings, service => service.GetBackupsAsync());
         Assert.DoesNotContain(afterRetention, item => item.Id == scheduled.Id);
         Assert.Contains(afterRetention, item => item.Id == manual.Id);
@@ -82,6 +83,63 @@ public sealed class BackupEncryptionAndPrintTests
         Assert.Empty(Directory.GetFiles(backupDirectory, ".restore-*.db"));
         Assert.Empty(Directory.GetFiles(backupDirectory, "*.backup.tmp"));
         Assert.Empty(Directory.GetFiles(backupDirectory, "*.partial"));
+        Assert.Empty(Directory.GetFiles(backupDirectory, "*.tmp-*"));
+    }
+
+    [Fact]
+    public async Task Encrypted_backup_and_restore_preserves_product_image_media_files()
+    {
+        await using var host = await PosTestHost.CreateAsync();
+        var bootstrap = await host.CatalogAsync(service => service.GetBootstrapAsync());
+        var unit = bootstrap.Units.Single(item => item.Code == "PC");
+        var product = await host.CatalogAsync(service => service.SaveProductAsync(new SaveProductRequest(
+            null,
+            "BACKUP-MEDIA-1",
+            "Backup Media Product",
+            bootstrap.Categories.FirstOrDefault()?.Id,
+            unit.Id,
+            5_000,
+            0,
+            0,
+            true)));
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        var image = await host.CatalogAsync(service => service.SaveProductImageAsync(
+            product.Id,
+            new SaveProductImageRequest("pixel.png", "image/png", Convert.ToBase64String(png), "Pixel", true)));
+        var settings = new Dictionary<string, string?>
+        {
+            ["Backup:EncryptionKey"] = "integration-test-media-backup-passphrase"
+        };
+
+        var backup = await host.BackupAsync(settings, service => service.CreateBackupAsync());
+        Assert.Equal("Verified", backup.Status);
+        var databaseDirectory = Path.GetDirectoryName(host.DatabasePath)!;
+        var backupPath = Path.Combine(databaseDirectory, backup.RelativePath);
+        var mediaSidecarPath = backupPath + ".media";
+        Assert.True(File.Exists(backupPath));
+        Assert.True(File.Exists(mediaSidecarPath));
+        var sidecarHeader = new byte[4];
+        await using (var stream = File.OpenRead(mediaSidecarPath))
+        {
+            await stream.ReadExactlyAsync(sidecarHeader);
+        }
+
+        Assert.False(sidecarHeader.AsSpan().SequenceEqual(new byte[] { 0x50, 0x4B, 0x03, 0x04 }));
+
+        var mediaFilePath = Path.Combine(databaseDirectory, image.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+        Assert.True(File.Exists(mediaFilePath));
+        File.Delete(mediaFilePath);
+        var orphanDirectory = Path.Combine(databaseDirectory, "media", "orphan");
+        Directory.CreateDirectory(orphanDirectory);
+        await File.WriteAllTextAsync(Path.Combine(orphanDirectory, "orphan.txt"), "orphan");
+
+        var restore = await host.BackupAsync(settings, service => service.RestoreBackupAsync(backup.Id));
+        Assert.True(restore.Restored);
+        Assert.False(Directory.Exists(orphanDirectory), "Restore should replace the media tree with the backed-up snapshot.");
+        var content = await host.CatalogAsync(service => service.GetProductImageContentAsync(product.Id, image.Id));
+        Assert.Equal(png, content.Content);
+        Assert.Empty(Directory.GetDirectories(databaseDirectory, ".restore-media-*"));
+        Assert.Empty(Directory.GetDirectories(databaseDirectory, ".media-restore-old-*"));
     }
 
     [Fact]

@@ -82,4 +82,40 @@ public sealed class SystemManagementTests
         await using var db = host.CreateContext();
         Assert.Equal(3, await db.AuditLogs.CountAsync(item => item.EntityType == "NotificationLog"));
     }
+
+    [Fact]
+    public async Task Localized_resources_are_upserted_filtered_and_deactivated_with_audit()
+    {
+        await using var host = await PosTestHost.CreateAsync();
+        var invalidLanguage = await Assert.ThrowsAsync<AppException>(() => host.SystemAsync(service =>
+            service.SaveLocalizedResourceAsync(new SaveLocalizedResourceRequest("xx", "Common", "Pos.Title", "Nope"))));
+        Assert.Equal("localization_language_invalid", invalidLanguage.Code);
+
+        var invalidResource = await Assert.ThrowsAsync<AppException>(() => host.SystemAsync(service =>
+            service.SaveLocalizedResourceAsync(new SaveLocalizedResourceRequest("en", "Common", " ", "Nope"))));
+        Assert.Equal("localization_resource_invalid", invalidResource.Code);
+
+        var created = await host.SystemAsync(service =>
+            service.SaveLocalizedResourceAsync(new SaveLocalizedResourceRequest("en", "Common", "Pos.Title", "Checkout", "Front counter")));
+        Assert.Equal("Checkout", created.Value);
+        Assert.True(created.IsActive);
+        Assert.Equal("Checkout", Assert.Single(await host.SystemAsync(service => service.GetActiveLocalizedResourcesAsync())).Value);
+
+        var updated = await host.SystemAsync(service =>
+            service.SaveLocalizedResourceAsync(new SaveLocalizedResourceRequest("en", "Common", "Pos.Title", "Checkout updated", "Updated", false)));
+        Assert.Equal(created.Id, updated.Id);
+        Assert.False(updated.IsActive);
+        Assert.Equal("Checkout updated", updated.Value);
+        Assert.Empty(await host.SystemAsync(service => service.GetActiveLocalizedResourcesAsync()));
+        Assert.Single(await host.SystemAsync(service => service.GetLocalizedResourcesAsync()));
+
+        await host.SystemAsync(service =>
+            service.SaveLocalizedResourceAsync(new SaveLocalizedResourceRequest("ur", "Common", "Pos.Title", "فروخت")));
+        var active = await host.SystemAsync(service => service.GetActiveLocalizedResourcesAsync());
+        Assert.Single(active);
+        Assert.Equal("ur", active[0].LanguageCode);
+
+        await using var db = host.CreateContext();
+        Assert.Equal(3, await db.AuditLogs.CountAsync(item => item.EntityType == "LocalizedResource"));
+    }
 }

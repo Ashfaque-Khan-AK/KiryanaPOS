@@ -28,6 +28,9 @@ public partial class MainWindowViewModel : ObservableObject
     private FlowDirection _flowDirection = FlowDirection.LeftToRight;
 
     [ObservableProperty]
+    private FontFamily _fontFamily = FontFamily.Default;
+
+    [ObservableProperty]
     private string _storeName = string.Empty;
 
     [ObservableProperty]
@@ -121,6 +124,7 @@ public partial class MainWindowViewModel : ObservableObject
         Languages = new ObservableCollection<LanguageOption>(localization.Languages);
         _selectedLanguage = localization.CurrentLanguage;
         _flowDirection = localization.FlowDirection;
+        _fontFamily = localization.CurrentFontFamily;
 
         NavigationItems =
         [
@@ -234,6 +238,15 @@ public partial class MainWindowViewModel : ObservableObject
             _api.SetAccessToken(login.AccessToken);
             SignedInName = login.FullName;
             SignedInRole = login.Role;
+            try
+            {
+                var overrides = await _api.GetActiveLocalizedResourcesAsync();
+                LocalizationManager.Instance.ApplyOverrides(overrides);
+            }
+            catch (PosApiException)
+            {
+                LocalizationManager.Instance.ApplyOverrides([]);
+            }
             if (login.Role == "Owner")
             {
                 if (NavigationItems.All(x => x.Key != "NavUsers")) NavigationItems.Add(new NavigationItem("NavUsers", "🔐"));
@@ -272,6 +285,7 @@ public partial class MainWindowViewModel : ObservableObject
         try { await _api.LogoutAsync(); }
         catch (PosApiException) { }
         _api.SetAccessToken(null);
+        LocalizationManager.Instance.ApplyOverrides([]);
         IsAuthenticated = false;
         SignedInRole = string.Empty;
         NavigationItems.Clear();
@@ -369,6 +383,7 @@ public partial class MainWindowViewModel : ObservableObject
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         FlowDirection = LocalizationManager.Instance.FlowDirection;
+        FontFamily = LocalizationManager.Instance.CurrentFontFamily;
         var activeLanguage = LocalizationManager.Instance.CurrentLanguage;
         if (SelectedLanguage.Code != activeLanguage.Code) SelectedLanguage = activeLanguage;
         OnPropertyChanged(nameof(AppTitle));

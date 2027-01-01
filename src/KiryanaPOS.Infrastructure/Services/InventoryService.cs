@@ -492,6 +492,15 @@ public sealed class InventoryService : IInventoryService
             })
             .ToDictionaryAsync(item => item.Id, cancellationToken);
         var itemsByTransfer = items.GroupBy(item => item.StockTransferId).ToDictionary(group => group.Key, group => group.ToList());
+        var itemIds = items.Select(item => item.Id).ToList();
+        var receivedByLine = await _db.StockMovements
+            .Where(movement => movement.SourceDocumentType == DocumentType.StockTransfer
+                               && movement.MovementType == StockMovementType.TransferIn
+                               && movement.SourceLineId != null
+                               && itemIds.Contains(movement.SourceLineId.Value))
+            .GroupBy(movement => movement.SourceLineId!.Value)
+            .Select(group => new { LineId = group.Key, Quantity = group.Sum(item => item.QuantityInMilli) })
+            .ToDictionaryAsync(item => item.LineId, item => item.Quantity, cancellationToken);
         var batchIds = items.Where(item => item.ProductBatchId is not null).Select(item => item.ProductBatchId!.Value).Distinct().ToList();
         var batches = batchIds.Count == 0
             ? new Dictionary<Guid, ProductBatch>()
@@ -521,7 +530,9 @@ public sealed class InventoryService : IInventoryService
                     item.Notes,
                     item.ProductBatchId,
                     item.ProductBatchId is { } batchId ? batches.GetValueOrDefault(batchId)?.BatchNumber : null,
-                    item.ProductBatchId is { } expiryBatchId ? batches.GetValueOrDefault(expiryBatchId)?.ExpiryDate : null))
+                    item.ProductBatchId is { } expiryBatchId ? batches.GetValueOrDefault(expiryBatchId)?.ExpiryDate : null,
+                    receivedByLine.GetValueOrDefault(item.Id),
+                    Math.Max(0, item.QuantityMilli - receivedByLine.GetValueOrDefault(item.Id))))
                 .ToList())).ToList();
     }
 
@@ -782,7 +793,145 @@ public sealed class InventoryService : IInventoryService
         return new StockTransferResultDto(transfer.Id, transfer.DocumentNumber, transfer.Status.ToString(), transfer.FromBranchId, transfer.ToBranchId, totalCost, transfer.DispatchedAtUtc, null);
     }
 
-    public async Task<StockTransferResultDto> ReceiveTransferAsync(Guid id, CancellationToken cancellationToken = default)
+    public async Task<StockTransferResultDto> CancelTransferAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
+        var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
+        await PostingPermissions.RequireAsync(_db, context.Operator, "inventory.transfer", cancellationToken);
+        var transfer = await _db.StockTransfers.FirstOrDefaultAsync(
+            item => item.Id == id && item.StoreId == context.Store.Id,
+            cancellationToken) ?? throw AppException.NotFound("Stock transfer was not found.");
+        if (transfer.FromBranchId != context.Branch.Id)
+        {
+            throw AppException.Conflict("transfer_branch_mismatch", "Only the source branch can cancel this transfer.");
+        }
+
+        if (transfer.Status is not (TransferStatus.Draft or TransferStatus.InTransit))
+        {
+            throw AppException.Conflict("transfer_not_cancellable", "Only a draft or in-transit transfer can be cancelled.");
+        }
+
+        var items = await _db.StockTransferItems
+            .Where(item => item.StockTransferId == transfer.Id)
+            .OrderBy(item => item.CreatedAtUtc)
+            .ThenBy(item => item.Id)
+            .ToListAsync(cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        long totalCost = 0;
+        if (transfer.Status == TransferStatus.InTransit)
+        {
+            var productIds = items.Select(item => item.ProductId).Distinct().ToList();
+            var balances = await _db.StockBalances
+                .Where(item => item.BranchId == transfer.FromBranchId && productIds.Contains(item.ProductId))
+                .ToDictionaryAsync(item => item.ProductId, cancellationToken);
+            foreach (var item in items)
+            {
+                if (!balances.TryGetValue(item.ProductId, out var balance))
+                {
+                    balance = new StockBalance
+                    {
+                        BranchId = transfer.FromBranchId,
+                        ProductId = item.ProductId,
+                        QuantityMilli = 0,
+                        AverageCostMicroPaisa = 0,
+                        UpdatedAtUtc = now,
+                        RowVersion = 1
+                    };
+                    _db.StockBalances.Add(balance);
+                    balances[item.ProductId] = balance;
+                }
+
+                var newAverage = WeightedAverageCost.ApplyReceipt(
+                    balance.QuantityMilli,
+                    balance.AverageCostMicroPaisa,
+                    item.QuantityMilli,
+                    item.TotalCostPaisa);
+                var balanceAfter = checked(balance.QuantityMilli + item.QuantityMilli);
+                balance.AverageCostMicroPaisa = newAverage;
+                balance.QuantityMilli = balanceAfter;
+                balance.UpdatedAtUtc = now;
+
+                if (item.ProductBatchId is { } batchId)
+                {
+                    var batch = await BatchSupport.FindAsync(_db, transfer.FromBranchId, item.ProductId, batchId, cancellationToken)
+                        ?? throw AppException.Conflict("batch_not_found", "A transferred batch was not found at the source branch.");
+                    BatchSupport.Restore(batch, item.QuantityMilli, now, context.Operator.Id);
+                }
+
+                totalCost = checked(totalCost + item.TotalCostPaisa);
+                _db.StockMovements.Add(new StockMovement
+                {
+                    StoreId = context.Store.Id,
+                    BranchId = transfer.FromBranchId,
+                    ProductId = item.ProductId,
+                    ProductBatchId = item.ProductBatchId,
+                    MovementType = StockMovementType.TransferCancelled,
+                    QuantityInMilli = item.QuantityMilli,
+                    QuantityOutMilli = 0,
+                    UnitCostMicroPaisa = item.UnitCostMicroPaisa,
+                    TotalCostPaisa = item.TotalCostPaisa,
+                    BalanceAfterMilli = balanceAfter,
+                    SourceDocumentType = DocumentType.StockTransfer,
+                    SourceDocumentId = transfer.Id,
+                    SourceDocumentNumber = transfer.DocumentNumber,
+                    SourceLineId = item.Id,
+                    OccurredAtUtc = now,
+                    CreatedAtUtc = now,
+                    CreatedByUserId = context.Operator.Id
+                });
+            }
+
+            if (totalCost > 0)
+            {
+                var periodId = await PostingSupport.EnsureOpenPeriodAsync(_db, context.Store.Id, context.BusinessDate, cancellationToken);
+                var accounts = await PostingSupport.GetAccountIdsAsync(_db, context.Store.Id, cancellationToken);
+                var journalNumber = await PostingSupport.ReserveNumberAsync(_db, _allocator, context, DocumentType.JournalEntry, cancellationToken);
+                PostingSupport.AddJournal(
+                    _db,
+                    context,
+                    periodId,
+                    journalNumber,
+                    DocumentType.StockTransfer,
+                    transfer.Id,
+                    transfer.DocumentNumber,
+                    $"Stock transfer cancellation {transfer.DocumentNumber}",
+                    [
+                        new JournalDraftLine(PostingSupport.RequireAccount(accounts, AccountCodes.Inventory), totalCost, 0, Description: "Inventory restored at source"),
+                        new JournalDraftLine(PostingSupport.RequireAccount(accounts, AccountCodes.InventoryInTransit), 0, totalCost, Description: "Inventory cleared from transit")
+                    ]);
+            }
+        }
+
+        transfer.Status = TransferStatus.Cancelled;
+        transfer.UpdatedAtUtc = now;
+        transfer.UpdatedByUserId = context.Operator.Id;
+        PostingSupport.AddAudit(_db, context, "inventory.transfer.cancelled", nameof(StockTransfer), transfer.Id, $"{transfer.DocumentNumber}: {totalCost} paisa");
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new StockTransferResultDto(transfer.Id, transfer.DocumentNumber, transfer.Status.ToString(), transfer.FromBranchId, transfer.ToBranchId, totalCost, transfer.DispatchedAtUtc, transfer.ReceivedAtUtc);
+    }
+
+    public Task<StockTransferResultDto> ReceiveTransferAsync(Guid id, CancellationToken cancellationToken = default) =>
+        ReceiveTransferCoreAsync(id, null, cancellationToken);
+
+    public Task<StockTransferResultDto> ReceiveTransferPartialAsync(
+        Guid id,
+        ReceiveStockTransferRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Items is null)
+        {
+            throw AppException.Validation("transfer_receive_invalid", "Provide receive quantities for the transfer lines.");
+        }
+
+        return ReceiveTransferCoreAsync(id, request.Items, cancellationToken);
+    }
+
+    private async Task<StockTransferResultDto> ReceiveTransferCoreAsync(
+        Guid id,
+        IReadOnlyList<ReceiveStockTransferLineRequest>? requestedLines,
+        CancellationToken cancellationToken)
     {
         await using var transaction = await _db.BeginImmediateAsync(cancellationToken);
         var context = await PostingSupport.ResolveContextAsync(_db, cancellationToken);
@@ -795,9 +944,9 @@ public sealed class InventoryService : IInventoryService
             throw AppException.Conflict("transfer_branch_mismatch", "Only the destination branch can receive this transfer.");
         }
 
-        if (transfer.Status != TransferStatus.InTransit)
+        if (transfer.Status is not (TransferStatus.InTransit or TransferStatus.Partial))
         {
-            throw AppException.Conflict("transfer_not_receivable", "Only an in-transit transfer can be received.");
+            throw AppException.Conflict("transfer_not_receivable", "Only an in-transit or partially received transfer can be received.");
         }
 
         var items = await _db.StockTransferItems
@@ -808,6 +957,76 @@ public sealed class InventoryService : IInventoryService
         if (items.Count == 0)
         {
             throw AppException.Conflict("transfer_empty", "The transfer has no items.");
+        }
+
+        var itemIds = items.Select(item => item.Id).ToList();
+        var priorReceipts = await _db.StockMovements
+            .Where(movement => movement.SourceDocumentType == DocumentType.StockTransfer
+                               && movement.MovementType == StockMovementType.TransferIn
+                               && movement.SourceDocumentId == transfer.Id
+                               && movement.SourceLineId != null
+                               && itemIds.Contains(movement.SourceLineId.Value))
+            .Select(movement => new { movement.SourceLineId, movement.QuantityInMilli, movement.TotalCostPaisa })
+            .ToListAsync(cancellationToken);
+        var receivedByLine = priorReceipts
+            .GroupBy(item => item.SourceLineId!.Value)
+            .ToDictionary(group => group.Key, group => group.Sum(item => item.QuantityInMilli));
+        var receivedCostByLine = priorReceipts
+            .GroupBy(item => item.SourceLineId!.Value)
+            .ToDictionary(group => group.Key, group => group.Sum(item => item.TotalCostPaisa));
+        var dueByLine = items.ToDictionary(
+            item => item.Id,
+            item => Math.Max(0, item.QuantityMilli - receivedByLine.GetValueOrDefault(item.Id)));
+
+        Dictionary<Guid, long> quantitiesToReceive;
+        if (requestedLines is null)
+        {
+            quantitiesToReceive = dueByLine.Where(item => item.Value > 0).ToDictionary(item => item.Key, item => item.Value);
+            if (quantitiesToReceive.Count == 0)
+            {
+                throw AppException.Conflict("transfer_not_receivable", "The transfer has no remaining quantity to receive.");
+            }
+        }
+        else
+        {
+            if (requestedLines.Count == 0)
+            {
+                throw AppException.Validation("transfer_receive_invalid", "Provide at least one positive receive quantity.");
+            }
+
+            quantitiesToReceive = [];
+            foreach (var requested in requestedLines)
+            {
+                if (!dueByLine.TryGetValue(requested.StockTransferItemId, out var due))
+                {
+                    throw AppException.Validation("transfer_receive_invalid", "Receive line does not belong to this transfer.");
+                }
+
+                if (quantitiesToReceive.ContainsKey(requested.StockTransferItemId))
+                {
+                    throw AppException.Validation("transfer_receive_invalid", "Each transfer line may appear only once in a receive request.");
+                }
+
+                if (requested.QuantityMilli < 0)
+                {
+                    throw AppException.Validation("transfer_receive_invalid", "Receive quantity cannot be negative.");
+                }
+
+                if (requested.QuantityMilli > due)
+                {
+                    throw AppException.Conflict("transfer_receive_exceeds_remaining", "Receive quantity cannot exceed the remaining transfer quantity.");
+                }
+
+                if (requested.QuantityMilli > 0)
+                {
+                    quantitiesToReceive[requested.StockTransferItemId] = requested.QuantityMilli;
+                }
+            }
+
+            if (quantitiesToReceive.Count == 0)
+            {
+                throw AppException.Validation("transfer_receive_invalid", "Provide at least one positive receive quantity.");
+            }
         }
 
         var productIds = items.Select(item => item.ProductId).Distinct().ToList();
@@ -821,6 +1040,16 @@ public sealed class InventoryService : IInventoryService
         long totalCost = 0;
         foreach (var item in items)
         {
+            if (!quantitiesToReceive.TryGetValue(item.Id, out var quantity))
+            {
+                continue;
+            }
+
+            var remaining = dueByLine[item.Id];
+            var remainingCost = Math.Max(0, item.TotalCostPaisa - receivedCostByLine.GetValueOrDefault(item.Id));
+            var receiptCost = quantity == remaining
+                ? remainingCost
+                : (long)(((Int128)remainingCost * quantity) / remaining);
             if (!balances.TryGetValue(item.ProductId, out var balance))
             {
                 balance = new StockBalance
@@ -839,13 +1068,13 @@ public sealed class InventoryService : IInventoryService
             var newAverage = WeightedAverageCost.ApplyReceipt(
                 balance.QuantityMilli,
                 balance.AverageCostMicroPaisa,
-                item.QuantityMilli,
-                item.TotalCostPaisa);
-            var balanceAfter = checked(balance.QuantityMilli + item.QuantityMilli);
+                quantity,
+                receiptCost);
+            var balanceAfter = checked(balance.QuantityMilli + quantity);
             balance.AverageCostMicroPaisa = newAverage;
             balance.QuantityMilli = balanceAfter;
             balance.UpdatedAtUtc = now;
-            totalCost = checked(totalCost + item.TotalCostPaisa);
+            totalCost = checked(totalCost + receiptCost);
 
             Guid? destinationBatchId = null;
             if (item.ProductBatchId is { } sourceBatchId)
@@ -867,11 +1096,8 @@ public sealed class InventoryService : IInventoryService
                     now,
                     context.Operator.Id,
                     cancellationToken);
-                BatchSupport.Receive(destinationBatch, item.QuantityMilli, now, context.Operator.Id);
+                BatchSupport.Receive(destinationBatch, quantity, now, context.Operator.Id);
                 destinationBatchId = destinationBatch.Id;
-                item.ProductBatchId = destinationBatchId;
-                item.UpdatedAtUtc = now;
-                item.UpdatedByUserId = context.Operator.Id;
             }
 
             _db.StockMovements.Add(new StockMovement
@@ -881,10 +1107,10 @@ public sealed class InventoryService : IInventoryService
                 ProductId = item.ProductId,
                 ProductBatchId = destinationBatchId,
                 MovementType = StockMovementType.TransferIn,
-                QuantityInMilli = item.QuantityMilli,
+                QuantityInMilli = quantity,
                 QuantityOutMilli = 0,
                 UnitCostMicroPaisa = item.UnitCostMicroPaisa,
-                TotalCostPaisa = item.TotalCostPaisa,
+                TotalCostPaisa = receiptCost,
                 BalanceAfterMilli = balanceAfter,
                 SourceDocumentType = DocumentType.StockTransfer,
                 SourceDocumentId = transfer.Id,
@@ -916,12 +1142,23 @@ public sealed class InventoryService : IInventoryService
                 ]);
         }
 
-        transfer.Status = TransferStatus.Received;
-        transfer.ReceivedAtUtc = now;
-        transfer.ReceivedByUserId = context.Operator.Id;
+        var complete = items.All(item => dueByLine[item.Id] - quantitiesToReceive.GetValueOrDefault(item.Id) <= 0);
+        transfer.Status = complete ? TransferStatus.Received : TransferStatus.Partial;
+        if (complete)
+        {
+            transfer.ReceivedAtUtc = now;
+            transfer.ReceivedByUserId = context.Operator.Id;
+        }
+
         transfer.UpdatedAtUtc = now;
         transfer.UpdatedByUserId = context.Operator.Id;
-        PostingSupport.AddAudit(_db, context, "inventory.transfer.received", nameof(StockTransfer), transfer.Id, $"{transfer.DocumentNumber}: {totalCost} paisa");
+        PostingSupport.AddAudit(
+            _db,
+            context,
+            complete ? "inventory.transfer.received" : "inventory.transfer.partially_received",
+            nameof(StockTransfer),
+            transfer.Id,
+            $"{transfer.DocumentNumber}: {totalCost} paisa; status={transfer.Status}");
         await _db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new StockTransferResultDto(transfer.Id, transfer.DocumentNumber, transfer.Status.ToString(), transfer.FromBranchId, transfer.ToBranchId, totalCost, transfer.DispatchedAtUtc, transfer.ReceivedAtUtc);

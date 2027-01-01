@@ -26,7 +26,7 @@ public sealed partial class PosProductRow : ObservableObject
 
     public ProductDto Product { get; }
 
-    public string Name => Product.Name;
+    public string Name => DisplayText.ProductName(Product);
 
     public string Sku => Product.Sku;
 
@@ -44,17 +44,20 @@ public sealed partial class CartLineViewModel : ObservableObject
 {
     private readonly Action _changed;
     private readonly Action<CartLineViewModel> _remove;
+    private bool _suppressChange;
 
     public CartLineViewModel(ProductDto product, IReadOnlyList<ProductUnitAdminDto> units, ProductUnitAdminDto? selectedUnit, bool isMeasured, Action changed, Action<CartLineViewModel> remove)
     {
         ProductId = product.Id;
-        ProductName = product.Name;
-        Units = units.ToArray();
-        SelectedUnit = selectedUnit ?? Units.FirstOrDefault(item => item.IsDefaultSaleUnit) ?? Units.FirstOrDefault();
-        TaxRateBasisPoints = product.TaxRateBasisPoints;
-        CanConvertByPrice = isMeasured;
+        ProductName = DisplayText.ProductName(product);
         _changed = changed;
         _remove = remove;
+        Units = units.ToArray();
+        _suppressChange = true;
+        SelectedUnit = selectedUnit ?? Units.FirstOrDefault(item => item.IsDefaultSaleUnit) ?? Units.FirstOrDefault();
+        _suppressChange = false;
+        TaxRateBasisPoints = product.TaxRateBasisPoints;
+        CanConvertByPrice = isMeasured;
     }
 
     public Guid ProductId { get; }
@@ -68,16 +71,63 @@ public sealed partial class CartLineViewModel : ObservableObject
 
     partial void OnSelectedUnitChanged(ProductUnitAdminDto? value)
     {
+        if (_suppressChange)
+        {
+            return;
+        }
+
+        _suppressChange = true;
+        UnitPriceOverrideText = string.Empty;
+        _suppressChange = false;
         OnPropertyChanged(nameof(UnitName));
+        OnPropertyChanged(nameof(BaseUnitPricePaisa));
         OnPropertyChanged(nameof(UnitPricePaisa));
         OnPropertyChanged(nameof(UnitPriceText));
+        OnPropertyChanged(nameof(PriceOverrideInvalid));
+        OnPropertyChanged(nameof(HasUnitPriceOverride));
         OnPropertyChanged(nameof(LineTotalText));
         _changed();
     }
 
     public string UnitName => SelectedUnit?.UnitName ?? "Unit";
 
-    public long UnitPricePaisa => SelectedUnit?.SalePricePaisa ?? 0;
+    public long BaseUnitPricePaisa => SelectedUnit?.SalePricePaisa ?? 0;
+
+    [ObservableProperty]
+    private string _unitPriceOverrideText = string.Empty;
+
+    partial void OnUnitPriceOverrideTextChanged(string value)
+    {
+        if (_suppressChange)
+        {
+            return;
+        }
+
+        OnPropertyChanged(nameof(UnitPricePaisa));
+        OnPropertyChanged(nameof(UnitPriceText));
+        OnPropertyChanged(nameof(PriceOverrideInvalid));
+        OnPropertyChanged(nameof(HasUnitPriceOverride));
+        OnPropertyChanged(nameof(LineTotalText));
+        _changed();
+    }
+
+    public bool TryGetEffectiveUnitPrice(out long price)
+    {
+        var overrideText = UnitPriceOverrideText?.Trim() ?? string.Empty;
+        if (overrideText.Length == 0)
+        {
+            price = BaseUnitPricePaisa;
+            return true;
+        }
+
+        return Formatters.TryParseMoney(overrideText, out price);
+    }
+
+    public long UnitPricePaisa => TryGetEffectiveUnitPrice(out var price) ? price : BaseUnitPricePaisa;
+
+    public bool PriceOverrideInvalid => !TryGetEffectiveUnitPrice(out _) || UnitPricePaisa < 0;
+
+    public bool HasUnitPriceOverride => !PriceOverrideInvalid && UnitPricePaisa != BaseUnitPricePaisa;
 
     public int TaxRateBasisPoints { get; }
 
@@ -440,6 +490,12 @@ public partial class PosViewModel : PageViewModel
                 return;
             }
 
+            if (line.PriceOverrideInvalid)
+            {
+                ShowErrorKey("Validation.PriceInvalid");
+                return;
+            }
+
             if (line.DiscountExceedsGross)
             {
                 ShowErrorKey("Error.discount_invalid");
@@ -452,7 +508,8 @@ public partial class PosViewModel : PageViewModel
                 return;
             }
 
-            lines.Add(new SaleLineRequest(line.ProductId, line.SelectedUnit?.Id, line.QuantityMilli, null, line.LineDiscountPaisa));
+            lines.Add(new SaleLineRequest(line.ProductId, line.SelectedUnit?.Id, line.QuantityMilli,
+                line.HasUnitPriceOverride ? line.UnitPricePaisa : null, line.LineDiscountPaisa));
             subtotal += line.GrossPaisa;
             lineDiscountTotal += line.LineDiscountPaisa;
             taxTotal += line.TaxPaisa;
@@ -630,9 +687,7 @@ public partial class PosViewModel : PageViewModel
                 continue;
             }
 
-            if (search.Length > 0
-                && !product.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
-                && !product.Sku.Contains(search, StringComparison.OrdinalIgnoreCase))
+            if (!DisplayText.ProductMatches(product, search))
             {
                 continue;
             }
@@ -706,8 +761,13 @@ public partial class PosViewModel : PageViewModel
             ShowErrorKey("Error.discount_invalid");
             return;
         }
+        if (CartLines.Any(line => line.QuantityMilli <= 0 || line.PriceOverrideInvalid))
+        {
+            ShowErrorKey(CartLines.Any(line => line.QuantityMilli <= 0) ? "Error.quantity_invalid" : "Validation.PriceInvalid");
+            return;
+        }
         var lines = CartLines.Select(line => new SaleLineRequest(line.ProductId, line.SelectedUnit?.Id,
-            line.QuantityMilli, null, line.LineDiscountPaisa)).ToArray();
+            line.QuantityMilli, line.HasUnitPriceOverride ? line.UnitPricePaisa : null, line.LineDiscountPaisa)).ToArray();
         var held = await Api.HoldSaleAsync(new CreateHeldSaleRequest(SelectedCustomer?.Id, lines, discount,
             string.IsNullOrWhiteSpace(SaleNotes) ? null : SaleNotes.Trim()));
         ClearCart();
@@ -734,6 +794,10 @@ public partial class PosViewModel : PageViewModel
                 QuantityText = Formatters.InputQuantity(item.QuantityMilli),
                 LineDiscountText = Formatters.InputMoney(item.LineDiscountPaisa)
             };
+            if (item.UnitPricePaisa != unit.SalePricePaisa)
+            {
+                line.UnitPriceOverrideText = Formatters.InputMoney(item.UnitPricePaisa);
+            }
             CartLines.Add(line);
         }
         InvoiceDiscountText = Formatters.InputMoney(held.InvoiceDiscountPaisa);
